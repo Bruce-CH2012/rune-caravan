@@ -3775,9 +3775,10 @@ button,
     flex-basis: 100%;
     justify-content: flex-start;
     overflow-x: auto;
+    touch-action: pan-x;
     -webkit-overflow-scrolling: touch;
     scroll-snap-type: x proximity;
-    padding: 6px 2px 2px;
+    padding: 6px 8px 4px;
     gap: 6px;
   }
 
@@ -5169,12 +5170,22 @@ button,
 }
 
 /* ==================== HAND DRAG & DROP DEPLOYMENT ==================== */
+.hand-cards {
+  touch-action: pan-x;
+}
+
 .hand-card {
-  touch-action: none;
+  touch-action: pan-x;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   cursor: grab;
+}
+
+body.is-dragging-card .hand-cards,
+body.is-dragging-card .hand-card,
+.hand-cards.is-dragging-card {
+  touch-action: none;
 }
 
 .hand-card.unaffordable {

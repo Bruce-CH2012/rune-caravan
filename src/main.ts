@@ -117,8 +117,11 @@ class RuneCaravanApp {
     affordable: boolean;
     startX: number;
     startY: number;
+    startScrollLeft: number;
     currentX: number;
     currentY: number;
+    maxDist: number;
+    gestureMode: 'pending' | 'scroll' | 'drag';
     isDragging: boolean;
     hoverCell: number | null;
     sourceEl: HTMLElement;
@@ -496,6 +499,7 @@ class RuneCaravanApp {
     });
 
     window.addEventListener('pointermove', (e) => this.onGlobalPointerMove(e));
+    window.addEventListener('touchmove', (e) => this.onGlobalTouchMove(e), { passive: false });
     window.addEventListener('pointerup', (e) => this.onGlobalPointerUp(e));
     window.addEventListener('pointercancel', (e) => this.onGlobalPointerCancel(e));
     window.addEventListener('blur', () => this.cancelActiveDrag());
@@ -1914,6 +1918,13 @@ class RuneCaravanApp {
   }
 
   // ==================== HAND DRAG & DROP DEPLOYMENT ====================
+  private suppressHandClickBriefly(ms = 90): void {
+    this.suppressNextHandClick = true;
+    window.setTimeout(() => {
+      this.suppressNextHandClick = false;
+    }, ms);
+  }
+
   private onHandCardPointerDown(e: PointerEvent, index: number, sourceEl: HTMLElement): void {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (this.engine.screen !== 'playing') return;
@@ -1935,8 +1946,11 @@ class RuneCaravanApp {
       affordable,
       startX: e.clientX,
       startY: e.clientY,
+      startScrollLeft: this.elHandCards.scrollLeft,
       currentX: e.clientX,
       currentY: e.clientY,
+      maxDist: 0,
+      gestureMode: 'pending',
       isDragging: false,
       hoverCell: null,
       sourceEl,
@@ -1997,6 +2011,7 @@ class RuneCaravanApp {
       drag.ghostEl = null;
     }
     drag.sourceEl.classList.remove('dragging-source');
+    this.elHandCards.classList.remove('is-dragging-card');
     document.body.classList.remove('is-dragging-card');
     this.dragState = null;
     this.engine.hoveredPlayerCell = null;
@@ -2013,74 +2028,149 @@ class RuneCaravanApp {
     }
   }
 
+  private beginCardDrag(
+    drag: NonNullable<RuneCaravanApp['dragState']>,
+    clientX: number,
+    clientY: number
+  ): boolean {
+    if (this.engine.screen !== 'playing' || this.engine.phase !== 'deploy') {
+      this.cleanupDragVisuals();
+      return false;
+    }
+
+    if (!drag.affordable) {
+      const effCost = this.engine.getEffectiveCardCost(drag.cardDef, 'player');
+      this.showInspect(`コスト不足！「${drag.cardDef.name}」にはコスト ${effCost} が必要です。`);
+      this.suppressHandClickBriefly(90);
+      this.cleanupDragVisuals();
+      return false;
+    }
+
+    // Cancel any slight horizontal scroll nudge and lock hand container while dragging
+    if (drag.pointerType !== 'mouse') {
+      this.elHandCards.scrollLeft = drag.startScrollLeft;
+      this.elHandCards.classList.add('is-dragging-card');
+    }
+
+    drag.gestureMode = 'drag';
+    drag.isDragging = true;
+    this.hideTipPopover();
+    this.hideInspect();
+
+    const rect = drag.sourceEl.getBoundingClientRect();
+    const ghost = drag.sourceEl.cloneNode(true) as HTMLElement;
+    ghost.classList.remove('dragging-source', 'selected');
+    ghost.classList.add('hand-card-drag-ghost');
+    ghost.style.width = `${Math.round(rect.width)}px`;
+    ghost.style.height = `${Math.round(rect.height)}px`;
+    this.positionDragGhost(ghost, clientX, clientY, drag.pointerType);
+    document.body.appendChild(ghost);
+    drag.ghostEl = ghost;
+
+    drag.sourceEl.classList.add('dragging-source');
+    document.body.classList.add('is-dragging-card');
+
+    this.renderHud();
+    this.updateDragCellHighlights();
+    this.syncWindowState();
+    return true;
+  }
+
+  private updateDragGhostAndHover(
+    drag: NonNullable<RuneCaravanApp['dragState']>,
+    clientX: number,
+    clientY: number
+  ): void {
+    drag.currentX = clientX;
+    drag.currentY = clientY;
+    if (!drag.isDragging || !drag.ghostEl) return;
+
+    this.positionDragGhost(drag.ghostEl, clientX, clientY, drag.pointerType);
+    const nextCell = this.findDeployablePlayerCellAt(clientX, clientY, drag.handIndex);
+    if (nextCell !== drag.hoverCell) {
+      drag.hoverCell = nextCell;
+      this.engine.hoveredPlayerCell = nextCell;
+      this.updateDragCellHighlights();
+      if (nextCell !== null) {
+        const faces = getFacesForCell(nextCell)
+          .map((f) => FACING_LABEL[f])
+          .join('・');
+        this.showInspect(
+          `[${this.engine.cellLabel(nextCell)}]（対応面：${faces}）に「${drag.cardDef.name}」をドロップで配置`
+        );
+      } else {
+        this.hideInspect();
+      }
+    }
+  }
+
+  private onGlobalTouchMove(e: TouchEvent): void {
+    const drag = this.dragState;
+    if (!drag || drag.pointerType === 'mouse' || e.touches.length === 0) return;
+
+    const touch = e.touches[0];
+    if (drag.isDragging) {
+      if (e.cancelable) e.preventDefault();
+      this.updateDragGhostAndHover(drag, touch.clientX, touch.clientY);
+      return;
+    }
+
+    const dx = touch.clientX - drag.startX;
+    const dy = touch.clientY - drag.startY;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    drag.maxDist = Math.max(drag.maxDist, Math.hypot(dx, dy));
+
+    const scrollDelta = Math.abs(this.elHandCards.scrollLeft - drag.startScrollLeft);
+    // Upward drag >= 22px and steeper than horizontal -> cancel horizontal scroll & enter card drag mode
+    if (dy <= -22 && absY > absX && scrollDelta <= 20) {
+      if (e.cancelable) e.preventDefault();
+      if (this.beginCardDrag(drag, touch.clientX, touch.clientY)) {
+        this.updateDragGhostAndHover(drag, touch.clientX, touch.clientY);
+      }
+      return;
+    }
+
+    // Horizontal movement dominates -> keep native horizontal scrolling active
+    if (absX >= 10 && absX >= absY) {
+      drag.gestureMode = 'scroll';
+    }
+  }
+
   private onGlobalPointerMove(e: PointerEvent): void {
     const drag = this.dragState;
     if (!drag || e.pointerId !== drag.pointerId) return;
 
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    const dist = Math.hypot(dx, dy);
+    drag.maxDist = Math.max(drag.maxDist, dist);
     drag.currentX = e.clientX;
     drag.currentY = e.clientY;
 
     if (!drag.isDragging) {
-      const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
-      if (dist < 10) return;
-
-      if (this.engine.screen !== 'playing' || this.engine.phase !== 'deploy') {
-        this.cleanupDragVisuals();
-        return;
-      }
-
-      if (!drag.affordable) {
-        const effCost = this.engine.getEffectiveCardCost(drag.cardDef, 'player');
-        this.showInspect(`コスト不足！「${drag.cardDef.name}」にはコスト ${effCost} が必要です。`);
-        this.suppressNextHandClick = true;
-        window.setTimeout(() => {
-          this.suppressNextHandClick = false;
-        }, 80);
-        this.cleanupDragVisuals();
-        return;
-      }
-
-      // Enter drag mode
-      drag.isDragging = true;
-      this.hideTipPopover();
-      this.hideInspect();
-
-      const rect = drag.sourceEl.getBoundingClientRect();
-      const ghost = drag.sourceEl.cloneNode(true) as HTMLElement;
-      ghost.classList.remove('dragging-source', 'selected');
-      ghost.classList.add('hand-card-drag-ghost');
-      ghost.style.width = `${Math.round(rect.width)}px`;
-      ghost.style.height = `${Math.round(rect.height)}px`;
-      this.positionDragGhost(ghost, e.clientX, e.clientY, drag.pointerType);
-      document.body.appendChild(ghost);
-      drag.ghostEl = ghost;
-
-      drag.sourceEl.classList.add('dragging-source');
-      document.body.classList.add('is-dragging-card');
-
-      this.renderHud();
-      this.updateDragCellHighlights();
-      this.syncWindowState();
-    }
-
-    if (drag.isDragging && drag.ghostEl) {
-      this.positionDragGhost(drag.ghostEl, e.clientX, e.clientY, drag.pointerType);
-      const nextCell = this.findDeployablePlayerCellAt(e.clientX, e.clientY, drag.handIndex);
-      if (nextCell !== drag.hoverCell) {
-        drag.hoverCell = nextCell;
-        this.engine.hoveredPlayerCell = nextCell;
-        this.updateDragCellHighlights();
-        if (nextCell !== null) {
-          const faces = getFacesForCell(nextCell)
-            .map((f) => FACING_LABEL[f])
-            .join('・');
-          this.showInspect(
-            `[${this.engine.cellLabel(nextCell)}]（対応面：${faces}）に「${drag.cardDef.name}」をドロップで配置`
-          );
+      if (drag.pointerType === 'mouse') {
+        // Desktop mouse: preserve immediate drag-and-drop once pointer moves 10px in any direction
+        if (dist < 10) return;
+        if (!this.beginCardDrag(drag, e.clientX, e.clientY)) return;
+      } else {
+        // Mobile / touch: horizontal swipe scrolls hand; upward >= 22px & |dy| > |dx| enters drag-to-deploy
+        const scrollDelta = Math.abs(this.elHandCards.scrollLeft - drag.startScrollLeft);
+        if (dy <= -22 && absY > absX && scrollDelta <= 20) {
+          if (!this.beginCardDrag(drag, e.clientX, e.clientY)) return;
         } else {
-          this.hideInspect();
+          if (absX >= 10 && absX >= absY) {
+            drag.gestureMode = 'scroll';
+          }
+          return;
         }
       }
+    }
+
+    if (drag.isDragging) {
+      this.updateDragGhostAndHover(drag, e.clientX, e.clientY);
     }
   }
 
@@ -2090,6 +2180,11 @@ class RuneCaravanApp {
 
     const wasDragging = drag.isDragging;
     const handIndex = drag.handIndex;
+    const isTouchGesture = drag.pointerType !== 'mouse';
+    const movedOrScrolled =
+      drag.gestureMode === 'scroll' ||
+      drag.maxDist >= 10 ||
+      Math.abs(this.elHandCards.scrollLeft - drag.startScrollLeft) >= 6;
     const dropCell = wasDragging
       ? this.findDeployablePlayerCellAt(e.clientX, e.clientY, handIndex) ?? drag.hoverCell
       : null;
@@ -2097,10 +2192,7 @@ class RuneCaravanApp {
     this.cleanupDragVisuals();
 
     if (wasDragging) {
-      this.suppressNextHandClick = true;
-      window.setTimeout(() => {
-        this.suppressNextHandClick = false;
-      }, 80);
+      this.suppressHandClickBriefly(90);
 
       if (dropCell !== null && this.engine.canDeployTo(handIndex, dropCell)) {
         this.deployCard(handIndex, dropCell);
@@ -2108,11 +2200,21 @@ class RuneCaravanApp {
         this.hideInspect();
         this.renderAll();
       }
+    } else if (isTouchGesture && movedOrScrolled) {
+      // Finished a horizontal swipe without dragging a card: do not trigger tap detail modal
+      this.suppressHandClickBriefly(120);
     }
   }
 
   private onGlobalPointerCancel(e: PointerEvent): void {
-    if (!this.dragState || e.pointerId !== this.dragState.pointerId) return;
+    const drag = this.dragState;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (!drag.isDragging) {
+      // Native pan-x horizontal scroll took over cleanly
+      this.cleanupDragVisuals();
+      this.suppressHandClickBriefly(120);
+      return;
+    }
     this.cancelActiveDrag();
   }
 
