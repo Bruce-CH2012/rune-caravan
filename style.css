@@ -5168,5 +5168,82 @@ button,
   }
 }
 
+/* ==================== HAND DRAG & DROP DEPLOYMENT ==================== */
+.hand-card {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+
+.hand-card.unaffordable {
+  cursor: pointer;
+}
+
+.hand-card.dragging-source {
+  opacity: 0.28;
+  transform: scale(0.95) !important;
+  border-style: dashed;
+  box-shadow: none !important;
+}
+
+body.is-dragging-card,
+body.is-dragging-card * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.hand-card-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  margin: 0;
+  pointer-events: none !important;
+  z-index: 1500;
+  transition: none !important;
+  opacity: 0.94;
+  border-color: #aef4ff !important;
+  box-shadow:
+    0 16px 34px rgba(0, 0, 0, 0.78),
+    0 0 24px rgba(72, 217, 255, 0.72) !important;
+  will-change: transform;
+}
+
+.grid-cell.cell-drop-target {
+  transform: scale(1.06);
+  border-color: #ffffff !important;
+  background: rgba(34, 114, 166, 0.82) !important;
+  box-shadow:
+    inset 0 0 18px rgba(174, 244, 255, 0.72),
+    0 0 22px rgba(72, 217, 255, 0.92) !important;
+  z-index: 6;
+}
+
+.grid-cell.cell-drop-target .cell-empty-rune {
+  color: #ffffff;
+  text-shadow: 0 0 12px rgba(174, 244, 255, 0.95);
+  transform: scale(1.18);
+}
+
+.unit-detail-drag-hint {
+  width: 100%;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #aef4ff;
+  background: rgba(18, 46, 74, 0.78);
+  border: 1px solid rgba(72, 217, 255, 0.42);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+.unit-detail-drag-hint.unaffordable {
+  color: #ffb8c2;
+  background: rgba(68, 22, 32, 0.78);
+  border-color: rgba(255, 112, 132, 0.48);
+}
+
 
 

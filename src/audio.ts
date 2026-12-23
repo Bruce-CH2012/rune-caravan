@@ -1,6 +1,8 @@
 /**
  * SoundManager:
  * - Calm, quiet ambient/strategy BGM synthesized cleanly via Web Audio API (soft pads + gentle arpeggios).
+ * - Heavy, low-passed fantasy SE synthesized cleanly via Web Audio API (sine / triangle / filtered noise)
+ *   routed through a dedicated SE bus tuned calmly beneath the BGM (~50% volume, zero harsh square waves).
  * - Separate BGM ON/OFF and SE ON/OFF toggles.
  * - Starts audio only after first user interaction to respect browser autoplay policies.
  */
@@ -15,6 +17,11 @@ class SoundManager {
   private bgmFilter: BiquadFilterNode | null = null;
   private bgmTimer: number | null = null;
   private bgmStep = 0;
+
+  // Dedicated heavy fantasy SE bus (low-passed & restrained volume beneath BGM)
+  private seMasterGain: GainNode | null = null;
+  private seMasterFilter: BiquadFilterNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
 
   // Calm D-Dorian / A-minor ambient chord progression (Hz)
   private readonly chords: { root: number; pad: number[]; arp: number[] }[] = [
@@ -106,6 +113,49 @@ class SoundManager {
       this.bgmMasterGain.connect(this.ctx.destination);
     }
     return { ctx: this.ctx, gain: this.bgmMasterGain, filter: this.bgmFilter };
+  }
+
+  private ensureSeBus(): { ctx: AudioContext; input: AudioNode } | null {
+    if (!this.seEnabled || !this.ctx) return null;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    if (!this.seMasterGain || !this.seMasterFilter) {
+      this.seMasterFilter = this.ctx.createBiquadFilter();
+      this.seMasterFilter.type = 'lowpass';
+      this.seMasterFilter.frequency.value = 1450;
+      this.seMasterFilter.Q.value = 0.65;
+
+      this.seMasterGain = this.ctx.createGain();
+      // Restrained SE master volume (~50% of previous level, calm beneath BGM)
+      this.seMasterGain.gain.value = 0.46;
+
+      this.seMasterFilter.connect(this.seMasterGain);
+      this.seMasterGain.connect(this.ctx.destination);
+    }
+    return { ctx: this.ctx, input: this.seMasterFilter };
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const length = Math.floor(ctx.sampleRate * 1.0);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    // Warm pink-tinted noise so stone/wood/magic textures never sound harsh or fizzy
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.95 * b2 + white * 0.048;
+      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.18) * 1.4));
+    }
+    this.noiseBuffer = buffer;
+    return buffer;
   }
 
   private startBgmLoop(): void {
@@ -211,257 +261,583 @@ class SoundManager {
     this.bgmStep = (this.bgmStep + 1) % 64;
   }
 
-  private getSeCtx(): AudioContext | null {
-    if (!this.seEnabled) return null;
-    if (!this.ctx) return null;
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
-    return this.ctx;
-  }
-
+  /**
+   * Button confirm: subtle, refined low wooden/stone click.
+   */
   public playSelect(): void {
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
     const now = ctx.currentTime;
+
     const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
     const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.exponentialRampToValueAtTime(780, now + 0.07);
-    gain.gain.setValueAtTime(0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(235, now);
+    osc.frequency.exponentialRampToValueAtTime(145, now + 0.05);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(750, now);
+
+    gain.gain.setValueAtTime(0.0008, now);
+    gain.gain.linearRampToValueAtTime(0.085, now + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.065);
+
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(input);
     osc.start(now);
-    osc.stop(now + 0.1);
+    osc.stop(now + 0.075);
+
+    // Soft tactile click transient
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(640, now);
+    bp.Q.value = 1.6;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.0008, now);
+    nGain.gain.linearRampToValueAtTime(0.032, now + 0.003);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.028);
+
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(input);
+    noise.start(now);
+    noise.stop(now + 0.035);
   }
 
+  /**
+   * Recall to hand / soft undo: gentle low wooden slide-back.
+   */
   public playUndo(): void {
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
     const now = ctx.currentTime;
-    const notes = [660, 495];
-    notes.forEach((f, i) => {
+
+    const freqs = [245, 178];
+    freqs.forEach((f, i) => {
+      const t = now + i * 0.048;
       const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
       const gain = ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f, now + i * 0.05);
-      gain.gain.setValueAtTime(0.11, now + i * 0.05);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.05 + 0.12);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + i * 0.05);
-      osc.stop(now + i * 0.05 + 0.14);
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.82, t + 0.09);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(680, t);
+
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(0.068, t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.11);
+
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(input);
+      osc.start(t);
+      osc.stop(t + 0.12);
     });
   }
 
-  public playHeal(): void {
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
+  /**
+   * Unit placement / action: calm, weighty stone tablet / wooden piece "thud / clack".
+   */
+  public playDeploy(): void {
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
     const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99];
+
+    // 1) Low resonant board thud ("ドン")
+    const thudOsc = ctx.createOscillator();
+    const thudLp = ctx.createBiquadFilter();
+    const thudGain = ctx.createGain();
+    thudOsc.type = 'sine';
+    thudOsc.frequency.setValueAtTime(122, now);
+    thudOsc.frequency.exponentialRampToValueAtTime(52, now + 0.14);
+    thudLp.type = 'lowpass';
+    thudLp.frequency.setValueAtTime(340, now);
+
+    thudGain.gain.setValueAtTime(0.001, now);
+    thudGain.gain.linearRampToValueAtTime(0.16, now + 0.006);
+    thudGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.17);
+
+    thudOsc.connect(thudLp);
+    thudLp.connect(thudGain);
+    thudGain.connect(input);
+    thudOsc.start(now);
+    thudOsc.stop(now + 0.19);
+
+    // 2) Wooden / stone tablet clack ("コツン")
+    const clackOsc = ctx.createOscillator();
+    const clackLp = ctx.createBiquadFilter();
+    const clackGain = ctx.createGain();
+    clackOsc.type = 'triangle';
+    clackOsc.frequency.setValueAtTime(310, now);
+    clackOsc.frequency.exponentialRampToValueAtTime(165, now + 0.055);
+    clackLp.type = 'lowpass';
+    clackLp.frequency.setValueAtTime(720, now);
+
+    clackGain.gain.setValueAtTime(0.001, now);
+    clackGain.gain.linearRampToValueAtTime(0.085, now + 0.004);
+    clackGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
+
+    clackOsc.connect(clackLp);
+    clackLp.connect(clackGain);
+    clackGain.connect(input);
+    clackOsc.start(now);
+    clackOsc.stop(now + 0.085);
+
+    // 3) Brief dry contact texture
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(480, now);
+    bp.Q.value = 1.4;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.055, now + 0.004);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.042);
+
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(input);
+    noise.start(now);
+    noise.stop(now + 0.05);
+  }
+
+  /**
+   * Board rotation: heavy stone mechanism friction / short rumble ("ゴゴッ／シュッ").
+   */
+  public playRotate(returning = false): void {
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
+    const now = ctx.currentTime;
+
+    const dur = returning ? 0.28 : 0.34;
+
+    // 1) Stone scraping friction noise
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.8;
+    if (returning) {
+      bp.frequency.setValueAtTime(340, now);
+      bp.frequency.exponentialRampToValueAtTime(160, now + dur);
+    } else {
+      bp.frequency.setValueAtTime(170, now);
+      bp.frequency.exponentialRampToValueAtTime(420, now + dur * 0.72);
+      bp.frequency.exponentialRampToValueAtTime(240, now + dur);
+    }
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.0008, now);
+    nGain.gain.linearRampToValueAtTime(0.13, now + 0.055);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(input);
+    noise.start(now);
+    noise.stop(now + dur + 0.02);
+
+    // 2) Deep stone gear rumble
+    const rumbleOsc = ctx.createOscillator();
+    const rumbleLp = ctx.createBiquadFilter();
+    const rumbleGain = ctx.createGain();
+    rumbleOsc.type = 'triangle';
+    rumbleOsc.frequency.setValueAtTime(returning ? 96 : 74, now);
+    rumbleOsc.frequency.exponentialRampToValueAtTime(returning ? 62 : 108, now + dur * 0.85);
+    rumbleLp.type = 'lowpass';
+    rumbleLp.frequency.setValueAtTime(260, now);
+
+    rumbleGain.gain.setValueAtTime(0.0008, now);
+    rumbleGain.gain.linearRampToValueAtTime(0.11, now + 0.06);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+    rumbleOsc.connect(rumbleLp);
+    rumbleLp.connect(rumbleGain);
+    rumbleGain.connect(input);
+    rumbleOsc.start(now);
+    rumbleOsc.stop(now + dur + 0.02);
+
+    // 3) Subtle stone lock settle at end
+    const latchTime = now + dur * 0.72;
+    const latchOsc = ctx.createOscillator();
+    const latchGain = ctx.createGain();
+    latchOsc.type = 'sine';
+    latchOsc.frequency.setValueAtTime(125, latchTime);
+    latchOsc.frequency.exponentialRampToValueAtTime(68, latchTime + 0.065);
+    latchGain.gain.setValueAtTime(0.0008, latchTime);
+    latchGain.gain.linearRampToValueAtTime(0.065, latchTime + 0.008);
+    latchGain.gain.exponentialRampToValueAtTime(0.0008, latchTime + 0.075);
+
+    latchOsc.connect(latchGain);
+    latchGain.connect(input);
+    latchOsc.start(latchTime);
+    latchOsc.stop(latchTime + 0.085);
+  }
+
+  /**
+   * Melee attack: tight, weighty metallic strike.
+   */
+  public playMelee(): void {
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
+    const now = ctx.currentTime;
+
+    // Heavy low impact body
+    const bodyOsc = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    bodyOsc.type = 'sine';
+    bodyOsc.frequency.setValueAtTime(160, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(54, now + 0.11);
+    bodyGain.gain.setValueAtTime(0.001, now);
+    bodyGain.gain.linearRampToValueAtTime(0.145, now + 0.005);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.13);
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(input);
+    bodyOsc.start(now);
+    bodyOsc.stop(now + 0.14);
+
+    // Muted steel clang overtone pair
+    [350, 528].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.84, now + 0.09);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1050, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(idx === 0 ? 0.058 : 0.036, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.1);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(input);
+      osc.start(now);
+      osc.stop(now + 0.11);
+    });
+
+    // Crisp metallic scrape noise
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(780, now);
+    bp.Q.value = 1.6;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.068, now + 0.004);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.055);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(input);
+    noise.start(now);
+    noise.stop(now + 0.065);
+  }
+
+  /**
+   * Ranged attack: taut bowstring / arcane bolt release (warm, low-mid, zero laser chirp).
+   */
+  public playRanged(): void {
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
+    const now = ctx.currentTime;
+
+    const twang = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    twang.type = 'triangle';
+    twang.frequency.setValueAtTime(245, now);
+    twang.frequency.exponentialRampToValueAtTime(112, now + 0.11);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(860, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.1, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.13);
+    twang.connect(lp);
+    lp.connect(gain);
+    gain.connect(input);
+    twang.start(now);
+    twang.stop(now + 0.14);
+
+    // Short air whoosh
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(880, now);
+    bp.frequency.exponentialRampToValueAtTime(380, now + 0.11);
+    bp.Q.value = 1.5;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.062, now + 0.015);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.12);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(input);
+    noise.start(now);
+    noise.stop(now + 0.13);
+  }
+
+  /**
+   * AoE / arcane shockwave: deep magical pulse + warm filtered burst.
+   */
+  public playAoe(): void {
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
+    const now = ctx.currentTime;
+
+    // Deep arcane boom
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(132, now);
+    sub.frequency.exponentialRampToValueAtTime(46, now + 0.25);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.15, now + 0.014);
+    subGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.28);
+    sub.connect(subGain);
+    subGain.connect(input);
+    sub.start(now);
+    sub.stop(now + 0.3);
+
+    // Harmonic arcane swell
+    const harm = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const harmGain = ctx.createGain();
+    harm.type = 'triangle';
+    harm.frequency.setValueAtTime(215, now);
+    harm.frequency.exponentialRampToValueAtTime(102, now + 0.22);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(640, now);
+    harmGain.gain.setValueAtTime(0.001, now);
+    harmGain.gain.linearRampToValueAtTime(0.075, now + 0.018);
+    harmGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.24);
+    harm.connect(lp);
+    lp.connect(harmGain);
+    harmGain.connect(input);
+    harm.start(now);
+    harm.stop(now + 0.26);
+
+    // Arcane wind/rumble tail
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const nLp = ctx.createBiquadFilter();
+    nLp.type = 'lowpass';
+    nLp.frequency.setValueAtTime(820, now);
+    nLp.frequency.exponentialRampToValueAtTime(190, now + 0.26);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.075, now + 0.02);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.27);
+    noise.connect(nLp);
+    nLp.connect(nGain);
+    nGain.connect(input);
+    noise.start(now);
+    noise.stop(now + 0.29);
+  }
+
+  /**
+   * Damage / impact: tight, heavy metallic or stone impact (no square wave).
+   */
+  public playHit(heavy = false): void {
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
+    const now = ctx.currentTime;
+
+    const dur = heavy ? 0.16 : 0.11;
+
+    // Tight low punch
+    const punch = ctx.createOscillator();
+    const punchGain = ctx.createGain();
+    punch.type = 'sine';
+    punch.frequency.setValueAtTime(heavy ? 118 : 148, now);
+    punch.frequency.exponentialRampToValueAtTime(42, now + dur);
+    punchGain.gain.setValueAtTime(0.001, now);
+    punchGain.gain.linearRampToValueAtTime(heavy ? 0.165 : 0.115, now + 0.005);
+    punchGain.gain.exponentialRampToValueAtTime(0.0008, now + dur + 0.02);
+    punch.connect(punchGain);
+    punchGain.connect(input);
+    punch.start(now);
+    punch.stop(now + dur + 0.03);
+
+    // Armor/stone knock overtone
+    const knock = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const knockGain = ctx.createGain();
+    knock.type = 'triangle';
+    knock.frequency.setValueAtTime(heavy ? 240 : 300, now);
+    knock.frequency.exponentialRampToValueAtTime(105, now + dur * 0.75);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(760, now);
+    knockGain.gain.setValueAtTime(0.001, now);
+    knockGain.gain.linearRampToValueAtTime(heavy ? 0.07 : 0.052, now + 0.004);
+    knockGain.gain.exponentialRampToValueAtTime(0.0008, now + dur * 0.85);
+    knock.connect(lp);
+    lp.connect(knockGain);
+    knockGain.connect(input);
+    knock.start(now);
+    knock.stop(now + dur);
+
+    // Short crunch transient
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const nLp = ctx.createBiquadFilter();
+    nLp.type = 'lowpass';
+    nLp.frequency.setValueAtTime(860, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(heavy ? 0.075 : 0.048, now + 0.004);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.06);
+    noise.connect(nLp);
+    nLp.connect(nGain);
+    nGain.connect(input);
+    noise.start(now);
+    noise.stop(now + 0.07);
+  }
+
+  /**
+   * Defeat / unit retreat / forced dismiss: calm crumbling & dissipating decay.
+   */
+  public playDismiss(): void {
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
+    const now = ctx.currentTime;
+
+    // Gentle low descending resonance
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(138, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.34);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, now);
+
+    gain.gain.setValueAtTime(0.0008, now);
+    gain.gain.linearRampToValueAtTime(0.095, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.36);
+
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(input);
+    osc.start(now);
+    osc.stop(now + 0.38);
+
+    // Soft dissipating mist / crumbling dust tail
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const nLp = ctx.createBiquadFilter();
+    nLp.type = 'lowpass';
+    nLp.frequency.setValueAtTime(920, now);
+    nLp.frequency.exponentialRampToValueAtTime(210, now + 0.38);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.0008, now);
+    nGain.gain.linearRampToValueAtTime(0.068, now + 0.04);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.4);
+
+    noise.connect(nLp);
+    nLp.connect(nGain);
+    nGain.connect(input);
+    noise.start(now);
+    noise.stop(now + 0.42);
+  }
+
+  /**
+   * Sanctuary heal: warm, restrained fantasy chime.
+   */
+  public playHeal(): void {
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
+    const now = ctx.currentTime;
+
+    const notes = [293.66, 369.99, 440.0]; // D4, F#4, A4
     notes.forEach((f, i) => {
+      const t = now + i * 0.07;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(f, now + i * 0.055);
-      gain.gain.setValueAtTime(0.09, now + i * 0.055);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.25);
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(0.062, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.32);
       osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + i * 0.055);
-      osc.stop(now + i * 0.055 + 0.27);
+      gain.connect(input);
+      osc.start(t);
+      osc.stop(t + 0.34);
     });
   }
 
-  public playRotate(returning = false): void {
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    filter.type = 'bandpass';
-    filter.Q.value = 3.2;
-    if (returning) {
-      osc.frequency.setValueAtTime(340, now);
-      osc.frequency.exponentialRampToValueAtTime(175, now + 0.32);
-      filter.frequency.setValueAtTime(620, now);
-      filter.frequency.exponentialRampToValueAtTime(240, now + 0.32);
-    } else {
-      osc.frequency.setValueAtTime(160, now);
-      osc.frequency.exponentialRampToValueAtTime(390, now + 0.36);
-      filter.frequency.setValueAtTime(280, now);
-      filter.frequency.exponentialRampToValueAtTime(840, now + 0.36);
-    }
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.16, now + 0.08);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.4);
-  }
-
-  private sfxCache = new Map<string, string>([
-    ['deploy', 'assets/audio/sfx_deploy.wav'],
-    ['melee', 'assets/audio/sfx_melee.wav'],
-    ['ranged', 'assets/audio/sfx_ranged.wav'],
-    ['aoe', 'assets/audio/sfx_aoe.wav'],
-    ['hit', 'assets/audio/sfx_hit.wav'],
-    ['victory', 'assets/audio/sfx_victory.wav'],
-  ]);
-
-  private playWav(key: string, volume = 0.55): boolean {
-    if (!this.seEnabled || !this.unlocked) return false;
-    const src = this.sfxCache.get(key);
-    if (!src) return false;
-    try {
-      const el = new Audio(src);
-      el.volume = volume;
-      el.play().catch(() => {});
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  public playDeploy(): void {
-    if (this.playWav('deploy', 0.5)) return;
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const freqs = [261.63, 392.0, 523.25];
-    freqs.forEach((f, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = i === 0 ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(f, now + i * 0.035);
-      osc.frequency.exponentialRampToValueAtTime(f * 1.06, now + i * 0.035 + 0.16);
-      gain.gain.setValueAtTime(0.11, now + i * 0.035);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.035 + 0.22);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + i * 0.035);
-      osc.stop(now + i * 0.035 + 0.24);
-    });
-  }
-
-  public playMelee(): void {
-    if (this.playWav('melee', 0.55)) return;
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const oGain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(190, now);
-    osc.frequency.exponentialRampToValueAtTime(55, now + 0.12);
-    oGain.gain.setValueAtTime(0.16, now);
-    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-    osc.connect(oGain);
-    oGain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.14);
-  }
-
-  public playRanged(): void {
-    if (this.playWav('ranged', 0.5)) return;
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(1180, now);
-    osc.frequency.exponentialRampToValueAtTime(340, now + 0.18);
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.21);
-  }
-
-  public playAoe(): void {
-    if (this.playWav('aoe', 0.55)) return;
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc1 = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc1.type = 'sawtooth';
-    osc1.frequency.setValueAtTime(160, now);
-    osc1.frequency.exponentialRampToValueAtTime(48, now + 0.34);
-    gain.gain.setValueAtTime(0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-    osc1.connect(gain);
-    gain.connect(ctx.destination);
-    osc1.start(now);
-    osc1.stop(now + 0.37);
-  }
-
-  public playHit(heavy = false): void {
-    if (this.playWav('hit', heavy ? 0.65 : 0.45)) return;
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(heavy ? 120 : 170, now);
-    osc.frequency.exponentialRampToValueAtTime(38, now + (heavy ? 0.18 : 0.11));
-    gain.gain.setValueAtTime(heavy ? 0.2 : 0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.2 : 0.12));
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + (heavy ? 0.21 : 0.13));
-  }
-
+  /**
+   * Stage victory: dignified low-mid fantasy horn triad.
+   */
   public playVictory(): void {
-    if (this.playWav('victory', 0.6)) return;
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
     const now = ctx.currentTime;
-    const notes = [392.0, 493.88, 587.33, 783.99];
+
+    const notes = [196.0, 293.66, 369.99, 440.0]; // G3, D4, F#4, A4
     notes.forEach((f, idx) => {
+      const t = now + idx * 0.12;
       const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = idx === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(920, t);
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(0.088, t + 0.035);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.52);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(input);
+      osc.start(t);
+      osc.stop(t + 0.55);
+    });
+  }
+
+  /**
+   * Match defeat: calm descending minor cadence + dissipating rumble.
+   */
+  public playDefeat(): void {
+    const bus = this.ensureSeBus();
+    if (!bus) return;
+    const { ctx, input } = bus;
+    const now = ctx.currentTime;
+
+    const notes = [220.0, 196.0, 174.61, 146.83]; // A3, G3, F3, D3
+    notes.forEach((f, idx) => {
+      const t = now + idx * 0.16;
+      const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
       const gain = ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f, now + idx * 0.11);
-      gain.gain.setValueAtTime(0.15, now + idx * 0.11);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.45);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.11);
-      osc.stop(now + idx * 0.11 + 0.48);
-    });
-  }
-
-  public playDefeat(): void {
-    const ctx = this.getSeCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const notes = [349.23, 311.13, 277.18, 220.0];
-    notes.forEach((f, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(f, now + idx * 0.15);
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(750, now + idx * 0.15);
-      gain.gain.setValueAtTime(0.12, now + idx * 0.15);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.15 + 0.42);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.15);
-      osc.stop(now + idx * 0.15 + 0.44);
+      osc.frequency.setValueAtTime(f, t);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(580, t);
+      gain.gain.setValueAtTime(0.0008, t);
+      gain.gain.linearRampToValueAtTime(0.082, t + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.48);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(input);
+      osc.start(t);
+      osc.stop(t + 0.5);
     });
   }
 }
