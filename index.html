@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="pillowfort:mobile-ready">
+  <title>Rune Caravan</title>
+  <link rel="stylesheet" href="style.css">
+  
+</head>
+<body>
+  <div id="app">
+    <div id="bg-layer" aria-hidden="true"></div>
+    <canvas id="vfx-canvas"></canvas>
+
+    <!-- Top HUD -->
+    <header id="hud-top">
+      <div class="hud-group hud-brand-group">
+        <div class="hud-brand-logo" aria-label="Rune Caravan">
+          <span class="brand-rune" aria-hidden="true">✦</span>
+          <span class="brand-name">Rune Caravan</span>
+        </div>
+        <div class="stage-badge" id="stage-badge" title="現在の勝ち抜きステージ">
+          <span class="badge-kicker">STAGE</span>
+          <span class="badge-val" id="stage-text">1</span>
+        </div>
+        <div class="score-badge" id="score-badge" title="累計スコア">
+          <span class="badge-kicker">SCORE</span>
+          <span class="badge-val" id="score-text">0</span>
+        </div>
+      </div>
+
+      <div class="hud-group hud-center">
+        <div class="stat-plate player-vehicle-plate" id="player-vehicle-plate">
+          <span class="stat-label player-label" id="player-vehicle-label">自軍ビークル</span>
+          <div class="bar-track">
+            <div class="bar-fill player-fill" id="player-hp-bar"></div>
+          </div>
+          <span class="stat-num" id="player-hp-text">30/30</span>
+        </div>
+        <div class="turn-badge" id="turn-badge">
+          <span class="turn-label">TURN</span>
+          <span class="turn-num" id="turn-text">1/15</span>
+        </div>
+        <div class="phase-pill" id="phase-pill">配置フェーズ</div>
+        <div class="stat-plate enemy-vehicle-plate" id="enemy-vehicle-plate">
+          <span class="stat-label enemy-label" id="enemy-vehicle-label">敵軍ビークル</span>
+          <div class="bar-track">
+            <div class="bar-fill enemy-fill" id="enemy-hp-bar"></div>
+          </div>
+          <span class="stat-num" id="enemy-hp-text">30/30</span>
+        </div>
+      </div>
+
+      <div class="hud-group hud-right">
+        <button type="button" class="icon-btn help-btn" id="btn-help-open" aria-label="用語ヘルプを開く" title="用語・ルールヘルプ (?)">？ ヘルプ</button>
+        <button type="button" class="icon-btn log-toggle-btn active" id="btn-log-toggle" aria-label="戦闘ログ ON/OFF切替" aria-pressed="true" title="戦闘ログ表示切替 (L)">ログ ON</button>
+        <button type="button" class="icon-btn audio-toggle-btn active" id="btn-bgm-toggle" aria-label="BGM ON/OFF切替" aria-pressed="true" title="BGM 切替 (B)">BGM ON</button>
+        <button type="button" class="icon-btn audio-toggle-btn active" id="btn-se-toggle" aria-label="SE ON/OFF切替" aria-pressed="true" title="効果音 切替 (M)">SE ON</button>
+      </div>
+    </header>
+
+    <!-- Main Battlefield Area -->
+    <main id="arena-wrap">
+      <div id="dual-stage">
+        <div id="facing-banner" class="facing-banner">
+          手札を選んで自軍3×3の空きマスに配置し、「バトル開始」を押してください
+        </div>
+
+        <div id="boards-row">
+          <!-- Player 3x3 Board -->
+          <section class="board-column player-board-col" aria-label="自軍3×3盤面">
+            <div class="board-header player-header">
+              <span class="board-title">自軍陣地（3×3）</span>
+              <span class="board-sub" id="player-board-sub">標準コア</span>
+            </div>
+            <div class="board-compass-wrap" id="player-compass-wrap">
+              <span class="compass-tag compass-north" data-dir="north">北面</span>
+              <span class="compass-tag compass-south" data-dir="south">南面</span>
+              <span class="compass-tag compass-west" data-dir="west">西面</span>
+              <span class="compass-tag compass-east" data-dir="east">東面</span>
+              <div id="player-grid" class="battle-grid player-grid" role="grid" aria-label="自軍3×3戦場グリッド"></div>
+            </div>
+          </section>
+
+          <!-- Center VS & Active Facing Indicator -->
+          <div class="vs-divider" id="vs-divider">
+            <div class="vs-clash-seam" aria-hidden="true"></div>
+            <div class="vs-badge">VS</div>
+            <div class="vs-facing-box" id="vs-facing-box">
+              <span class="vs-facing-label">交戦面</span>
+              <strong class="vs-facing-value" id="vs-facing-value">未決定</strong>
+            </div>
+          </div>
+
+          <!-- Enemy 3x3 Board -->
+          <section class="board-column enemy-board-col" aria-label="敵軍3×3盤面">
+            <div class="board-header enemy-header">
+              <span class="board-title">敵軍陣地（3×3）</span>
+              <span class="board-sub" id="enemy-board-sub">中央ビークルを撃破せよ</span>
+            </div>
+            <div class="board-compass-wrap" id="enemy-compass-wrap">
+              <span class="compass-tag compass-north" data-dir="north">北面</span>
+              <span class="compass-tag compass-south" data-dir="south">南面</span>
+              <span class="compass-tag compass-west" data-dir="west">西面</span>
+              <span class="compass-tag compass-east" data-dir="east">東面</span>
+              <div id="enemy-grid" class="battle-grid enemy-grid" role="grid" aria-label="敵軍3×3戦場グリッド"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- Battle Log Panel -->
+      <aside id="battle-log-panel" class="log-panel" aria-label="バトルログ">
+        <div class="log-header">
+          <span class="log-title">✦ 戦闘ログ</span>
+          <button type="button" class="log-close-btn" id="btn-log-close" aria-label="ログを隠す" title="ログ OFF">OFF</button>
+        </div>
+        <div class="log-legend">
+          <span class="tip-badge" data-tip="melee">⚔近接</span>
+          <span class="tip-badge" data-tip="ranged">➤射撃</span>
+          <span class="tip-badge" data-tip="aoe">✦範囲</span>
+          <span class="tip-badge" data-tip="heavy_armor">🛡重装</span>
+          <span class="tip-badge" data-tip="first_strike">⚡先制</span>
+          <span class="tip-badge" data-tip="pierce">➶貫通</span>
+          <span class="tip-badge" data-tip="adjacent_buff">✧隣接</span>
+          <span class="tip-badge" data-tip="on_kill">★撃破時</span>
+        </div>
+        <ul id="log-list" class="log-list"></ul>
+      </aside>
+    </main>
+
+    <!-- Bottom Hand & Controls -->
+    <footer id="hud-bottom">
+      <div class="hud-bottom-left">
+        <div class="mana-panel">
+          <div class="mana-title">コスト</div>
+          <div class="mana-value" id="mana-text">3 / 3</div>
+          <div class="mana-gems" id="mana-gems"></div>
+        </div>
+        <div class="deck-pile-panel">
+          <div class="deck-pile-count" id="deck-pile-text" title="山札残り枚数 / 総デッキ枚数">山札 11 / 15</div>
+          <button type="button" id="btn-deck-open" class="deck-check-btn" title="残り山札とデッキ全体を確認 (D)">
+            <span>📚 デッキ確認</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="hand-cards" class="hand-cards" aria-label="手札"></div>
+
+      <div class="action-panel">
+        <button type="button" id="btn-battle" class="battle-btn">
+          <span class="battle-btn-main">バトル開始</span>
+          <span class="battle-btn-sub">回転＆交戦</span>
+        </button>
+      </div>
+    </footer>
+
+    <!-- Unit / Card Hover Detail Toast -->
+    <div id="inspect-bar" class="inspect-bar hidden"></div>
+
+    <!-- Floating Keyword Tips Popover -->
+    <div id="tip-popover" class="tip-popover hidden" role="tooltip" aria-live="polite">
+      <div class="tip-popover-header">
+        <span id="tip-popover-title" class="tip-popover-title"></span>
+        <button type="button" id="btn-tip-close" class="tip-close-btn" aria-label="Tipsを閉じる">✕</button>
+      </div>
+      <p id="tip-popover-body" class="tip-popover-body"></p>
+    </div>
+
+    <!-- Title Overlay -->
+    <section id="title-overlay" class="overlay">
+      <div class="overlay-frame title-frame">
+        <div class="ornate-corner tl" aria-hidden="true">❖</div>
+        <div class="ornate-corner tr" aria-hidden="true">❖</div>
+        <div class="ornate-corner bl" aria-hidden="true">❖</div>
+        <div class="ornate-corner br" aria-hidden="true">❖</div>
+
+        <div class="title-emblem">✦ SWORD &amp; MAGIC ARCANE TACTICS ✦</div>
+        <h1 class="game-title">Rune Caravan</h1>
+        <div class="title-ornament-rule" aria-hidden="true"><span>⚔</span></div>
+        <p class="title-subtitle">自軍3×3と敵軍3×3が回転し正面激突するファンタジー魔導戦。全50種の英雄を指揮して中央ビークルを守り抜き、果てなき勝ち抜き連戦を制覇せよ。</p>
+
+        <div class="rules-grid">
+          <div class="rule-chip">
+            <strong>🛡 汎用＆5種特殊ビークル</strong>
+            <span>クイックは汎用ビークル（AT2/HP25）で開始。ドラフト専用で特殊5種を選択可能</span>
+          </div>
+          <div class="rule-chip">
+            <strong>⚔ 全50種の個性派ユニット</strong>
+            <span>先制・重装・貫通・隣接バフ・撃破時効果を組み合わせて構築</span>
+          </div>
+          <div class="rule-chip">
+            <strong>📚 デッキ構成＆勝ち抜き連戦</strong>
+            <span>クイックスタート（12枚）／ドラフトモード（12枚＋ドラフト3枚）</span>
+          </div>
+        </div>
+
+        <div class="title-actions">
+          <button type="button" id="btn-start-quick" class="primary-cta">スタート</button>
+          <button type="button" id="btn-start-draft" class="secondary-cta">ドラフトモードで出撃</button>
+        </div>
+        <div class="title-sub-actions">
+          <button type="button" id="btn-title-help" class="ghost-cta">？ 用語・ルールヘルプを見る</button>
+          <button type="button" id="btn-title-ranking" class="ghost-cta ranking-cta">🏆 ランキング</button>
+          <button type="button" id="btn-score-reset" class="ghost-cta score-reset-cta">スコアリセット</button>
+        </div>
+        <div id="title-record" class="title-record"></div>
+      </div>
+    </section>
+
+    <!-- Draft Overlay -->
+    <section id="draft-overlay" class="overlay hidden">
+      <div class="overlay-frame draft-frame" id="draft-frame">
+        <div class="draft-header">
+          <h2 class="draft-title"><span id="draft-title-text">ドラフト編成</span> <span id="draft-step">1 / 3</span></h2>
+          <p id="draft-sub" class="draft-sub">出撃する中央ビークルを5種類から1つ選択してください</p>
+          <div id="draft-selected-vehicle" class="draft-selected-vehicle hidden"></div>
+        </div>
+        <div id="draft-choices" class="draft-choices"></div>
+      </div>
+    </section>
+
+    <!-- Stage Clear & Card Reward Overlay -->
+    <section id="reward-overlay" class="overlay hidden">
+      <div class="overlay-frame reward-frame" id="reward-frame">
+        <div class="reward-badge" id="reward-badge">✦ STAGE 1 CLEAR ✦</div>
+        <h2 class="reward-title" id="reward-title">ステージ制覇！</h2>
+        <div class="reward-summary-strip" id="reward-summary-strip"></div>
+        <div class="reward-heal-banner" id="reward-heal-banner"></div>
+        <p class="reward-prompt">報酬カードを <strong>1枚</strong> 選んでデッキに追加し、次ステージへ進軍せよ（選んだカードは次戦の初期手札に確定！）</p>
+        <div id="reward-choices" class="draft-choices reward-choices"></div>
+        <div class="reward-footer-actions">
+          <button type="button" id="btn-reward-deck" class="secondary-cta reward-deck-btn">📚 現在のデッキ確認</button>
+          <button type="button" id="btn-reward-skip" class="ghost-cta">カードを取らず次ステージへ進む</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over Result Overlay -->
+    <section id="result-overlay" class="overlay hidden">
+      <div class="overlay-frame result-frame" id="result-frame">
+        <div class="result-top-bar">
+          <div id="result-badge" class="result-badge">GAME OVER</div>
+          <button type="button" id="btn-result-minimize" class="result-mini-toggle" title="盤面やサイドログを確認">盤面・ログを見る</button>
+        </div>
+        <h2 id="result-title" class="result-title">遠征終了</h2>
+        <p id="result-desc" class="result-desc">自軍ビークルが撃破されました。</p>
+
+        <div class="result-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected="true" id="btn-tab-report" class="result-tab-btn active">遠征レポート</button>
+          <button type="button" role="tab" aria-selected="false" id="btn-tab-log" class="result-tab-btn">全戦闘ログ（S1〜最終）</button>
+        </div>
+
+        <div id="result-panel-report" class="result-tab-panel">
+          <div id="result-report-box" class="result-report-box"></div>
+        </div>
+
+        <div id="result-panel-log" class="result-tab-panel hidden">
+          <div class="result-log-meta" id="result-log-meta">第1ステージから最終戦までの全戦闘ログ</div>
+          <ul id="result-log-list" class="result-log-list"></ul>
+        </div>
+
+        <div id="result-ranking-box" class="result-ranking-box" aria-label="オンラインランキング登録">
+          <div class="result-ranking-head">
+            <span class="result-ranking-title">✦ オンラインランキング登録</span>
+            <button type="button" id="btn-result-ranking" class="result-ranking-open-btn">🏆 ランキングを見る</button>
+          </div>
+          <div class="ranking-submit-row">
+            <input type="text" id="ranking-nickname-input" class="ranking-nickname-input" maxlength="20" placeholder="ニックネーム（最大20文字・未入力はAAA）" autocomplete="nickname" aria-label="ランキング登録用ニックネーム">
+            <button type="button" id="btn-submit-ranking" class="ranking-submit-btn">ランキングに登録</button>
+          </div>
+          <div id="ranking-submit-status" class="ranking-submit-status" aria-live="polite"></div>
+        </div>
+
+        <div class="title-actions result-actions">
+          <button type="button" id="btn-to-draft" class="primary-cta">ドラフトで再挑戦</button>
+          <button type="button" id="btn-replay" class="secondary-cta">クイックで再挑戦</button>
+        </div>
+      </div>
+
+      <!-- Minimized floating bar so player can freely inspect final board & side battle log -->
+      <div id="result-mini-bar" class="result-mini-bar hidden">
+        <span id="result-mini-label" class="result-mini-label">GAME OVER</span>
+        <button type="button" id="btn-result-restore" class="icon-btn active">リザルトを開く</button>
+        <button type="button" id="btn-mini-replay" class="icon-btn">もう一度挑戦</button>
+      </div>
+    </section>
+
+    <!-- Force Dismiss Confirmation Modal -->
+    <section id="dismiss-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="dismiss-modal-title">
+      <div class="overlay-frame dismiss-frame">
+        <div class="dismiss-badge">EMERGENCY DISMISS</div>
+        <h2 id="dismiss-modal-title" class="dismiss-title">配置ユニットの強制消去</h2>
+        <div id="dismiss-unit-info" class="dismiss-unit-info"></div>
+        <p id="dismiss-modal-desc" class="dismiss-desc"></p>
+        <div id="dismiss-hp-preview" class="dismiss-hp-preview"></div>
+        <div class="title-actions dismiss-actions">
+          <button type="button" id="btn-dismiss-confirm" class="danger-cta">強制消去する（HP -1）</button>
+          <button type="button" id="btn-dismiss-cancel" class="secondary-cta">キャンセル</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Score Reset Confirmation Modal -->
+    <section id="reset-score-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="reset-score-title">
+      <div class="overlay-frame dismiss-frame">
+        <div class="dismiss-badge">RESET RECORD</div>
+        <h2 id="reset-score-title" class="dismiss-title">スコア・記録のリセット</h2>
+        <p class="dismiss-desc">これまでの「自己ベスト」「最高到達STAGE」「通算クリア数」などの保存成績をすべて消去し、チュートリアル表示も初期状態（ON）に戻します。<br>よろしいですか？</p>
+        <div class="title-actions dismiss-actions">
+          <button type="button" id="btn-reset-score-confirm" class="danger-cta">OK（リセットする）</button>
+          <button type="button" id="btn-reset-score-cancel" class="secondary-cta">キャンセル</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mobile Unit / Vehicle Detail & Action Modal -->
+    <section id="unit-detail-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="unit-detail-title">
+      <div class="overlay-frame unit-detail-frame">
+        <div class="modal-top-bar">
+          <div>
+            <div id="unit-detail-kicker" class="modal-kicker">UNIT DETAIL</div>
+            <h2 id="unit-detail-title" class="modal-title">ユニット詳細</h2>
+          </div>
+          <button type="button" id="btn-unit-detail-close" class="modal-close-btn" aria-label="詳細を閉じる">✕ 閉じる</button>
+        </div>
+        <div id="unit-detail-body" class="unit-detail-body"></div>
+        <div id="unit-detail-actions" class="unit-detail-actions"></div>
+      </div>
+    </section>
+
+    <!-- Deck & Remaining Pile Viewer Modal -->
+    <section id="deck-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="deck-modal-title">
+      <div class="overlay-frame deck-frame">
+        <div class="modal-top-bar">
+          <div>
+            <div class="modal-kicker">DECK INSPECTOR</div>
+            <h2 id="deck-modal-title" class="modal-title">デッキ・山札確認</h2>
+          </div>
+          <button type="button" id="btn-deck-close" class="modal-close-btn" aria-label="デッキ確認を閉じる">✕ 閉じる</button>
+        </div>
+        <div id="deck-summary-strip" class="deck-summary-strip"></div>
+        <div class="result-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected="true" id="btn-deck-tab-pile" class="result-tab-btn active">残り山札</button>
+          <button type="button" role="tab" aria-selected="false" id="btn-deck-tab-full" class="result-tab-btn">デッキ全体</button>
+        </div>
+        <div id="deck-card-list" class="deck-card-list"></div>
+      </div>
+    </section>
+
+    <!-- Keyword & Rules Help Modal (?) -->
+    <section id="help-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+      <div class="overlay-frame help-frame">
+        <div class="modal-top-bar">
+          <div>
+            <div class="modal-kicker">TACTICAL CODEX</div>
+            <h2 id="help-modal-title" class="modal-title">用語・ルールガイド</h2>
+          </div>
+          <button type="button" id="btn-help-close" class="modal-close-btn" aria-label="ヘルプを閉じる">✕ 閉じる</button>
+        </div>
+        <div class="result-tabs help-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected="true" id="btn-help-tab-keywords" class="result-tab-btn active">キーワード・属性</button>
+          <button type="button" role="tab" aria-selected="false" id="btn-help-tab-rules" class="result-tab-btn">バトル基本ルール</button>
+          <button type="button" role="tab" aria-selected="false" id="btn-help-tab-vehicles" class="result-tab-btn">5種ビークル一覧</button>
+        </div>
+        <div id="help-body" class="help-body"></div>
+      </div>
+    </section>
+
+    <!-- Online Ranking Modal -->
+    <section id="ranking-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ranking-modal-title">
+      <div class="overlay-frame ranking-frame">
+        <div class="modal-top-bar">
+          <div>
+            <div class="modal-kicker">ONLINE LEADERBOARD</div>
+            <h2 id="ranking-modal-title" class="modal-title">🏆 オンラインランキング</h2>
+          </div>
+          <div class="ranking-modal-head-actions">
+            <button type="button" id="btn-ranking-refresh" class="ranking-refresh-btn" aria-label="ランキングを更新">↻ 更新</button>
+            <button type="button" id="btn-ranking-close" class="modal-close-btn" aria-label="ランキングを閉じる">✕ 閉じる</button>
+          </div>
+        </div>
+        <div id="ranking-modal-body" class="ranking-modal-body"></div>
+      </div>
+    </section>
+
+    <!-- Stage 1 Quick Start Speech-Bubble Tutorial -->
+    <div id="tutorial-layer" class="tutorial-layer hidden" aria-live="polite">
+      <button type="button" id="btn-tutorial-skip" class="tutorial-skip-btn">チュートリアルをスキップ</button>
+      <div id="tutorial-bubble" class="tutorial-bubble" role="dialog" aria-label="チュートリアル案内">
+        <div class="tutorial-bubble-head">
+          <span id="tutorial-step-badge" class="tutorial-step-badge">TUTORIAL 1 / 4</span>
+        </div>
+        <p id="tutorial-text" class="tutorial-text"></p>
+        <div id="tutorial-actions" class="tutorial-actions">
+          <button type="button" id="btn-tutorial-next" class="tutorial-next-btn">次へ ▶</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Final Board Pause Action Bar (STAGE End Stop before Result/Reward) -->
+    <div id="stage-end-bar" class="stage-end-bar hidden" role="region" aria-label="決着確認">
+      <div class="stage-end-info">
+        <span id="stage-end-badge" class="stage-end-badge">STAGE 1 CLEAR</span>
+        <span id="stage-end-text" class="stage-end-text">最終盤面を確認してください</span>
+      </div>
+      <button type="button" id="btn-to-result" class="primary-cta stage-end-cta">リザルトへ ▶</button>
+    </div>
+
+    <!-- World-Building Flavor Text Overlay (After Start, Before Tutorial / Turn 1) -->
+    <section id="flavor-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="旅の断章">
+      <div class="overlay-frame flavor-frame">
+        <div class="ornate-corner tl" aria-hidden="true">❖</div>
+        <div class="ornate-corner tr" aria-hidden="true">❖</div>
+        <div class="ornate-corner bl" aria-hidden="true">❖</div>
+        <div class="ornate-corner br" aria-hidden="true">❖</div>
+        <div class="flavor-kicker">✦ CHRONICLE FRAGMENT ✦</div>
+        <div class="flavor-divider" aria-hidden="true"><span>✧</span></div>
+        <p id="flavor-text" class="flavor-text"></p>
+        <div class="flavor-actions">
+          <button type="button" id="btn-flavor-proceed" class="primary-cta flavor-proceed-btn">出撃する ▶</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="dist/bundle.js"></script>
+</body>
+</html>
