@@ -281,6 +281,7 @@ export interface GameHandle {
   startQuickBattle(): void;
   startDraftMode(): void;
   deployCard(handIndex: number, cellIndex: number): boolean;
+  repositionUnit?(fromCell: number, toCell: number): boolean;
   recallUnit(cellIndex: number): boolean;
   dismissUnit(cellIndex: number): boolean;
   startBattlePhase(): void;

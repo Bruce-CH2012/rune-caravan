@@ -748,6 +748,59 @@ export class GameEngine {
     return unit;
   }
 
+  public canMovePlayerUnit(fromCell: number, toCell: number): boolean {
+    if (this.screen !== 'playing' || this.phase !== 'deploy') return false;
+    if (fromCell < 0 || fromCell > 8 || fromCell === CENTER_CELL) return false;
+    if (toCell < 0 || toCell > 8 || toCell === CENTER_CELL || toCell === fromCell) return false;
+    const unit = this.playerBoard[fromCell];
+    if (!unit || unit.isVehicle || !unit.justDeployed) return false;
+    return this.playerBoard[toCell] === null;
+  }
+
+  public movePlayerUnit(fromCell: number, toCell: number): BoardUnit | null {
+    if (!this.canMovePlayerUnit(fromCell, toCell)) return null;
+    const unit = this.playerBoard[fromCell]!;
+
+    // Revert on-deploy adjacent HP buff at original position if applicable
+    if (unit.adjacentBuff?.hp) {
+      const hpBonus = unit.adjacentBuff.hp;
+      for (const nIdx of getOrthogonalNeighbors(fromCell)) {
+        const neighbor = this.playerBoard[nIdx];
+        if (neighbor && !neighbor.isVehicle) {
+          neighbor.maxHp = Math.max(1, neighbor.maxHp - hpBonus);
+          neighbor.hp = Math.min(neighbor.maxHp, Math.max(1, neighbor.hp - hpBonus));
+        }
+      }
+    }
+
+    this.playerBoard[fromCell] = null;
+    unit.cellIndex = toCell;
+    this.playerBoard[toCell] = unit;
+
+    // Re-apply on-deploy adjacent HP buff at new position if applicable
+    if (unit.adjacentBuff?.hp) {
+      const hpBonus = unit.adjacentBuff.hp;
+      for (const nIdx of getOrthogonalNeighbors(toCell)) {
+        const neighbor = this.playerBoard[nIdx];
+        if (neighbor && !neighbor.isVehicle && neighbor.hp > 0) {
+          neighbor.maxHp += hpBonus;
+          neighbor.hp += hpBonus;
+        }
+      }
+    }
+
+    this.syncBoardAuras('player');
+
+    const facesStr = getFacesForCell(toCell)
+      .map((f) => FACING_LABEL[f])
+      .join('・');
+    this.addLog(
+      `自軍 [${this.cellLabel(fromCell)}] → [${this.cellLabel(toCell)}/${facesStr}] へ「${unit.def.name}」を再配置！`,
+      'player'
+    );
+    return unit;
+  }
+
   public canDismissPlayerUnit(cellIndex: number): { ok: boolean; reason?: string; hpCost: number } {
     const hpCost = this.getDismissHpCost();
     if (this.screen !== 'playing' || this.phase !== 'deploy') {

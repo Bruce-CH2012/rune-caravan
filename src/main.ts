@@ -107,27 +107,48 @@ class RuneCaravanApp {
     | { kind: 'hand'; handIndex: number }
     | null = null;
 
-  // Pointer-based hand-to-board drag & drop state
-  private dragState: {
-    pointerId: number;
-    pointerType: string;
-    handIndex: number;
-    cardUid: string;
-    cardDef: CardDef;
-    affordable: boolean;
-    startX: number;
-    startY: number;
-    startScrollLeft: number;
-    currentX: number;
-    currentY: number;
-    maxDist: number;
-    gestureMode: 'pending' | 'scroll' | 'drag';
-    isDragging: boolean;
-    hoverCell: number | null;
-    sourceEl: HTMLElement;
-    ghostEl: HTMLElement | null;
-  } | null = null;
+  // Pointer-based drag & drop state (hand-to-board deployment OR board-to-board repositioning)
+  private dragState:
+    | {
+        kind: 'hand';
+        pointerId: number;
+        pointerType: string;
+        handIndex: number;
+        cardUid: string;
+        cardDef: CardDef;
+        affordable: boolean;
+        startX: number;
+        startY: number;
+        startScrollLeft: number;
+        currentX: number;
+        currentY: number;
+        maxDist: number;
+        gestureMode: 'pending' | 'scroll' | 'drag';
+        isDragging: boolean;
+        hoverCell: number | null;
+        sourceEl: HTMLElement;
+        ghostEl: HTMLElement | null;
+      }
+    | {
+        kind: 'board';
+        pointerId: number;
+        pointerType: string;
+        fromCell: number;
+        unitUid: string;
+        cardDef: CardDef;
+        startX: number;
+        startY: number;
+        currentX: number;
+        currentY: number;
+        maxDist: number;
+        isDragging: boolean;
+        hoverCell: number | null;
+        sourceEl: HTMLElement;
+        ghostEl: HTMLElement | null;
+      }
+    | null = null;
   private suppressNextHandClick = false;
+  private suppressNextBoardClick = false;
 
   // Battle playback queue (deterministic timer driven by update(dt))
   private battleQueue: { uid: string; side: BoardSide }[] = [];
@@ -457,6 +478,7 @@ class RuneCaravanApp {
       pCell.className = 'grid-cell';
       pCell.dataset.cell = String(i);
       pCell.setAttribute('role', 'gridcell');
+      pCell.addEventListener('pointerdown', (e) => this.onPlayerCellPointerDown(e, i, pCell));
       pCell.addEventListener('click', () => this.onPlayerCellClick(i));
       pCell.addEventListener('mouseenter', () => this.onCellHover('player', i));
       pCell.addEventListener('mouseleave', () => this.onCellHover(null, null));
@@ -1634,6 +1656,8 @@ class RuneCaravanApp {
       this.tutorialStep = 't1_deploy';
     } else if (this.tutorialStep === 't3_clash_1') {
       this.tutorialStep = 't3_clash_2';
+    } else if (this.tutorialStep === 't3_clash_2') {
+      this.tutorialStep = 't4_turn_end';
     } else if (this.tutorialStep === 't4_turn_end') {
       this.markTutorialCompleted();
     }
@@ -1725,7 +1749,7 @@ class RuneCaravanApp {
       case 't3_clash_2':
         badge = 'STEP 3 / 4';
         text = '攻撃順は敵味方ランダム(ビークルは最後)です';
-        buttonLabel = null;
+        buttonLabel = '次へ ▶';
         anchorEl = this.elVsDivider;
         highlightEls.push(this.elVsDivider);
         placement = vertical ? 'bottom-bar' : 'above';
@@ -1917,11 +1941,18 @@ class RuneCaravanApp {
     requestAnimationFrame(() => this.updateTutorialUI());
   }
 
-  // ==================== HAND DRAG & DROP DEPLOYMENT ====================
+  // ==================== HAND & BOARD DRAG & DROP ====================
   private suppressHandClickBriefly(ms = 90): void {
     this.suppressNextHandClick = true;
     window.setTimeout(() => {
       this.suppressNextHandClick = false;
+    }, ms);
+  }
+
+  private suppressBoardClickBriefly(ms = 120): void {
+    this.suppressNextBoardClick = true;
+    window.setTimeout(() => {
+      this.suppressNextBoardClick = false;
     }, ms);
   }
 
@@ -1938,6 +1969,7 @@ class RuneCaravanApp {
     const affordable = this.engine.phase === 'deploy' && effCost <= this.engine.mana;
 
     this.dragState = {
+      kind: 'hand',
       pointerId: e.pointerId,
       pointerType: e.pointerType,
       handIndex: index,
@@ -1958,9 +1990,53 @@ class RuneCaravanApp {
     };
   }
 
+  private onPlayerCellPointerDown(e: PointerEvent, cellIndex: number, sourceEl: HTMLElement): void {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (this.engine.screen !== 'playing' || this.engine.phase !== 'deploy') return;
+    // Only allow drag repositioning for player units placed in the current turn
+    if (!this.engine.canRecallPlayerUnit(cellIndex)) return;
+    // Do not hijack taps on keyword tip badges
+    if ((e.target as HTMLElement | null)?.closest('[data-tip]')) return;
+
+    const unit = this.engine.playerBoard[cellIndex];
+    if (!unit || unit.isVehicle || !unit.justDeployed) return;
+
+    sound.unlock();
+    this.cancelActiveDrag();
+
+    this.dragState = {
+      kind: 'board',
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      fromCell: cellIndex,
+      unitUid: unit.uid,
+      cardDef: unit.def,
+      startX: e.clientX,
+      startY: e.clientY,
+      currentX: e.clientX,
+      currentY: e.clientY,
+      maxDist: 0,
+      isDragging: false,
+      hoverCell: null,
+      sourceEl,
+      ghostEl: null,
+    };
+  }
+
   private findDeployablePlayerCellAt(clientX: number, clientY: number, handIndex: number): number | null {
     for (let i = 0; i < this.playerCellEls.length; i++) {
       if (!this.engine.canDeployTo(handIndex, i)) continue;
+      const r = this.playerCellEls[i].getBoundingClientRect();
+      if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+        return i;
+      }
+    }
+    return null;
+  }
+
+  private findMovablePlayerCellAt(clientX: number, clientY: number, fromCell: number): number | null {
+    for (let i = 0; i < this.playerCellEls.length; i++) {
+      if (!this.engine.canMovePlayerUnit(fromCell, i)) continue;
       const r = this.playerCellEls[i].getBoundingClientRect();
       if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
         return i;
@@ -1976,16 +2052,24 @@ class RuneCaravanApp {
 
   private updateDragCellHighlights(): void {
     const drag = this.dragState;
-    const activeHandIdx = drag && drag.isDragging ? drag.handIndex : null;
+    const isHandDrag = Boolean(drag && drag.kind === 'hand' && drag.isDragging);
+    const isBoardDrag = Boolean(drag && drag.kind === 'board' && drag.isDragging);
     const hoverCell = drag && drag.isDragging ? drag.hoverCell : null;
+
+    const canTargetCell = (cellIdx: number): boolean => {
+      if (!drag || !drag.isDragging) return false;
+      if (drag.kind === 'hand') return this.engine.canDeployTo(drag.handIndex, cellIdx);
+      return this.engine.canMovePlayerUnit(drag.fromCell, cellIdx);
+    };
+
     const hoveredFaces =
-      activeHandIdx !== null && hoverCell !== null && this.engine.canDeployTo(activeHandIdx, hoverCell)
+      (isHandDrag || isBoardDrag) && hoverCell !== null && canTargetCell(hoverCell)
         ? new Set(getFacesForCell(hoverCell))
         : new Set();
 
     for (let i = 0; i < this.playerCellEls.length; i++) {
       const el = this.playerCellEls[i];
-      const deployable = activeHandIdx !== null && this.engine.canDeployTo(activeHandIdx, i);
+      const deployable = canTargetCell(i);
       const isDropTarget = deployable && hoverCell === i;
       let isPreviewFace = false;
       if (hoveredFaces.size > 0 && i !== CENTER_CELL) {
@@ -2029,7 +2113,7 @@ class RuneCaravanApp {
   }
 
   private beginCardDrag(
-    drag: NonNullable<RuneCaravanApp['dragState']>,
+    drag: Extract<NonNullable<RuneCaravanApp['dragState']>, { kind: 'hand' }>,
     clientX: number,
     clientY: number
   ): boolean {
@@ -2076,6 +2160,43 @@ class RuneCaravanApp {
     return true;
   }
 
+  private beginBoardDrag(
+    drag: Extract<NonNullable<RuneCaravanApp['dragState']>, { kind: 'board' }>,
+    clientX: number,
+    clientY: number
+  ): boolean {
+    if (
+      this.engine.screen !== 'playing' ||
+      this.engine.phase !== 'deploy' ||
+      !this.engine.canRecallPlayerUnit(drag.fromCell)
+    ) {
+      this.cleanupDragVisuals();
+      return false;
+    }
+
+    drag.isDragging = true;
+    this.hideTipPopover();
+    this.hideInspect();
+
+    const tokenEl = drag.sourceEl.querySelector<HTMLElement>('.unit-token') ?? drag.sourceEl;
+    const rect = tokenEl.getBoundingClientRect();
+    const ghost = tokenEl.cloneNode(true) as HTMLElement;
+    ghost.classList.add('board-unit-drag-ghost');
+    ghost.style.width = `${Math.round(rect.width)}px`;
+    ghost.style.height = `${Math.round(rect.height)}px`;
+    this.positionDragGhost(ghost, clientX, clientY, drag.pointerType);
+    document.body.appendChild(ghost);
+    drag.ghostEl = ghost;
+
+    drag.sourceEl.classList.add('dragging-source');
+    document.body.classList.add('is-dragging-card');
+
+    this.renderHud();
+    this.updateDragCellHighlights();
+    this.syncWindowState();
+    return true;
+  }
+
   private updateDragGhostAndHover(
     drag: NonNullable<RuneCaravanApp['dragState']>,
     clientX: number,
@@ -2086,7 +2207,11 @@ class RuneCaravanApp {
     if (!drag.isDragging || !drag.ghostEl) return;
 
     this.positionDragGhost(drag.ghostEl, clientX, clientY, drag.pointerType);
-    const nextCell = this.findDeployablePlayerCellAt(clientX, clientY, drag.handIndex);
+    const nextCell =
+      drag.kind === 'hand'
+        ? this.findDeployablePlayerCellAt(clientX, clientY, drag.handIndex)
+        : this.findMovablePlayerCellAt(clientX, clientY, drag.fromCell);
+
     if (nextCell !== drag.hoverCell) {
       drag.hoverCell = nextCell;
       this.engine.hoveredPlayerCell = nextCell;
@@ -2095,8 +2220,9 @@ class RuneCaravanApp {
         const faces = getFacesForCell(nextCell)
           .map((f) => FACING_LABEL[f])
           .join('・');
+        const actionVerb = drag.kind === 'hand' ? '配置' : '再配置';
         this.showInspect(
-          `[${this.engine.cellLabel(nextCell)}]（対応面：${faces}）に「${drag.cardDef.name}」をドロップで配置`
+          `[${this.engine.cellLabel(nextCell)}]（対応面：${faces}）に「${drag.cardDef.name}」をドロップで${actionVerb}`
         );
       } else {
         this.hideInspect();
@@ -2119,7 +2245,19 @@ class RuneCaravanApp {
     const dy = touch.clientY - drag.startY;
     const absX = Math.abs(dx);
     const absY = Math.abs(dy);
-    drag.maxDist = Math.max(drag.maxDist, Math.hypot(dx, dy));
+    const dist = Math.hypot(dx, dy);
+    drag.maxDist = Math.max(drag.maxDist, dist);
+
+    if (drag.kind === 'board') {
+      // Newly placed board unit: any-direction drag >= 12px enters reposition mode
+      if (dist >= 12) {
+        if (e.cancelable) e.preventDefault();
+        if (this.beginBoardDrag(drag, touch.clientX, touch.clientY)) {
+          this.updateDragGhostAndHover(drag, touch.clientX, touch.clientY);
+        }
+      }
+      return;
+    }
 
     const scrollDelta = Math.abs(this.elHandCards.scrollLeft - drag.startScrollLeft);
     // Upward drag >= 22px and steeper than horizontal -> cancel horizontal scroll & enter card drag mode
@@ -2151,7 +2289,11 @@ class RuneCaravanApp {
     drag.currentY = e.clientY;
 
     if (!drag.isDragging) {
-      if (drag.pointerType === 'mouse') {
+      if (drag.kind === 'board') {
+        const threshold = drag.pointerType === 'mouse' ? 10 : 12;
+        if (dist < threshold) return;
+        if (!this.beginBoardDrag(drag, e.clientX, e.clientY)) return;
+      } else if (drag.pointerType === 'mouse') {
         // Desktop mouse: preserve immediate drag-and-drop once pointer moves 10px in any direction
         if (dist < 10) return;
         if (!this.beginCardDrag(drag, e.clientX, e.clientY)) return;
@@ -2179,8 +2321,29 @@ class RuneCaravanApp {
     if (!drag || e.pointerId !== drag.pointerId) return;
 
     const wasDragging = drag.isDragging;
-    const handIndex = drag.handIndex;
     const isTouchGesture = drag.pointerType !== 'mouse';
+
+    if (drag.kind === 'board') {
+      const fromCell = drag.fromCell;
+      const dropCell = wasDragging
+        ? this.findMovablePlayerCellAt(e.clientX, e.clientY, fromCell) ?? drag.hoverCell
+        : null;
+
+      this.cleanupDragVisuals();
+
+      if (wasDragging) {
+        this.suppressBoardClickBriefly(120);
+        if (dropCell !== null && this.engine.canMovePlayerUnit(fromCell, dropCell)) {
+          this.repositionUnit(fromCell, dropCell);
+        } else {
+          this.hideInspect();
+          this.renderAll();
+        }
+      }
+      return;
+    }
+
+    const handIndex = drag.handIndex;
     const movedOrScrolled =
       drag.gestureMode === 'scroll' ||
       drag.maxDist >= 10 ||
@@ -2211,8 +2374,11 @@ class RuneCaravanApp {
     if (!drag || e.pointerId !== drag.pointerId) return;
     if (!drag.isDragging) {
       // Native pan-x horizontal scroll took over cleanly
+      const wasHand = drag.kind === 'hand';
       this.cleanupDragVisuals();
-      this.suppressHandClickBriefly(120);
+      if (wasHand) {
+        this.suppressHandClickBriefly(120);
+      }
       return;
     }
     this.cancelActiveDrag();
@@ -2336,6 +2502,7 @@ class RuneCaravanApp {
   }
 
   private onPlayerCellClick(cellIndex: number): void {
+    if (this.suppressNextBoardClick) return;
     if (this.engine.screen !== 'playing' && this.engine.screen !== 'gameover') return;
 
     if (this.engine.screen === 'playing' && this.engine.phase === 'deploy') {
@@ -2580,11 +2747,21 @@ class RuneCaravanApp {
           this.tutorialStep === 't1_deploy')
       ) {
         this.tutorialStep = 't2_battle_btn';
-      } else if (this.tutorialStep === 't4_turn_end') {
-        this.markTutorialCompleted();
       }
     }
 
+    this.renderAll();
+    return true;
+  }
+
+  public repositionUnit(fromCell: number, toCell: number): boolean {
+    const unit = this.engine.movePlayerUnit(fromCell, toCell);
+    if (!unit) return false;
+
+    sound.playDeploy();
+    const pos = this.getCellCenter('player', toCell);
+    this.vfx.spawnDeployEffect(pos.x, pos.y, 'player');
+    this.hideInspect();
     this.renderAll();
     return true;
   }
@@ -2682,8 +2859,6 @@ class RuneCaravanApp {
           this.tutorialStep === 't2_battle_btn')
       ) {
         this.tutorialStep = 't3_clash_1';
-      } else if (this.tutorialStep === 't4_turn_end') {
-        this.markTutorialCompleted();
       }
     }
 
@@ -2723,16 +2898,13 @@ class RuneCaravanApp {
     }
 
     this.engine.phase = 'facing_reveal';
-    this.phaseTimer = this.tutorialStep === 't3_clash_1' ? 1.85 : 0.92;
+    this.phaseTimer = 0.92;
     this.renderAll();
   }
 
   private beginCombatExchange(): void {
     this.syncBoardCenters();
     this.engine.phase = 'battle';
-    if (this.tutorialStep === 't3_clash_1') {
-      this.tutorialStep = 't3_clash_2';
-    }
     this.battleQueue = this.engine.getTurnCombatQueue();
     this.battleStepTimer = 0.22;
     this.renderAll();
@@ -2838,16 +3010,7 @@ class RuneCaravanApp {
   }
 
   private finishTurnReturn(): void {
-    const wasTurn1 = this.engine.turn === 1;
     this.engine.advanceToNextTurn();
-    if (
-      wasTurn1 &&
-      this.engine.stage === 1 &&
-      !this.tutorialSkipped &&
-      (this.tutorialStep === 't3_clash_1' || this.tutorialStep === 't3_clash_2')
-    ) {
-      this.tutorialStep = 't4_turn_end';
-    }
     this.renderAll();
     this.syncBoardCenters();
   }
@@ -2940,7 +3103,7 @@ class RuneCaravanApp {
     if (this.engine.screen === 'playing' && this.engine.phase === 'deploy' && u.side === 'player') {
       const dismissCost = this.engine.getDismissHpCost();
       if (u.justDeployed) {
-        actionHint = ' 【タップで手札へ戻す（コスト返還）】';
+        actionHint = ' 【ドラッグで空きマスへ再配置／タップで手札へ戻す】';
       } else if (this.engine.getPlayerVehicleHp() >= dismissCost + 1) {
         actionHint = ` 【タップで強制消去（自軍HP -${dismissCost}）】`;
       } else {
@@ -3121,7 +3284,11 @@ class RuneCaravanApp {
     );
     if (this.engine.phase === 'deploy') {
       if (this.dragState?.isDragging) {
-        this.elFacingBanner.textContent = `「${this.dragState.cardDef.name}」を空いている自軍マスへドロップして配置（盤面外でキャンセル）`;
+        if (this.dragState.kind === 'board') {
+          this.elFacingBanner.textContent = `「${this.dragState.cardDef.name}」を別の空き自軍マスへドロップして再配置（範囲外で元のマスへ戻す）`;
+        } else {
+          this.elFacingBanner.textContent = `「${this.dragState.cardDef.name}」を空いている自軍マスへドロップして配置（盤面外でキャンセル）`;
+        }
       } else {
         this.elFacingBanner.textContent =
           `STAGE ${this.engine.stage}：手札を空きマスへドラッグ＆ドロップで配置（タップで詳細）／「バトル開始」で回転交戦！`;
@@ -3180,14 +3347,19 @@ class RuneCaravanApp {
       );
     });
 
-    const activeDragHandIdx = this.dragState?.isDragging ? this.dragState.handIndex : null;
-    const hoveredFaces =
+    const drag = this.dragState;
+    const hoveredCell = this.engine.hoveredPlayerCell;
+    const canHoverTarget =
       this.engine.phase === 'deploy' &&
-      activeDragHandIdx !== null &&
-      this.engine.hoveredPlayerCell !== null &&
-      this.engine.canDeployTo(activeDragHandIdx, this.engine.hoveredPlayerCell)
-        ? new Set(getFacesForCell(this.engine.hoveredPlayerCell))
-        : new Set();
+      drag?.isDragging &&
+      hoveredCell !== null &&
+      (drag.kind === 'hand'
+        ? this.engine.canDeployTo(drag.handIndex, hoveredCell)
+        : this.engine.canMovePlayerUnit(drag.fromCell, hoveredCell));
+
+    const hoveredFaces = canHoverTarget && hoveredCell !== null
+      ? new Set(getFacesForCell(hoveredCell))
+      : new Set();
 
     this.renderSingleGrid('player', this.playerCellEls, playerActiveFaceCells, hoveredFaces);
     this.renderSingleGrid('enemy', this.enemyCellEls, enemyActiveFaceCells, new Set());
@@ -3201,17 +3373,20 @@ class RuneCaravanApp {
   ): void {
     const board = this.engine.getBoard(side);
     const isDeployPhase = this.engine.screen === 'playing' && this.engine.phase === 'deploy';
-    const activeDragHandIdx = this.dragState?.isDragging ? this.dragState.handIndex : null;
-    const activeDragHoverCell = this.dragState?.isDragging ? this.dragState.hoverCell : null;
+    const drag = this.dragState;
+    const activeDragHandIdx = drag?.isDragging && drag.kind === 'hand' ? drag.handIndex : null;
+    const activeDragFromCell = drag?.isDragging && drag.kind === 'board' ? drag.fromCell : null;
+    const activeDragHoverCell = drag?.isDragging ? drag.hoverCell : null;
 
     for (let i = 0; i < 9; i++) {
       const el = cellEls[i];
       const unit = board[i];
       const deployable =
         side === 'player' &&
-        activeDragHandIdx !== null &&
-        this.engine.canDeployTo(activeDragHandIdx, i);
+        ((activeDragHandIdx !== null && this.engine.canDeployTo(activeDragHandIdx, i)) ||
+          (activeDragFromCell !== null && this.engine.canMovePlayerUnit(activeDragFromCell, i)));
       const isDropTarget = deployable && activeDragHoverCell === i;
+      const isDraggingSource = side === 'player' && activeDragFromCell === i;
 
       const isActiveFace = activeFaceCells.has(i);
       const isAttacking =
@@ -3241,6 +3416,7 @@ class RuneCaravanApp {
       if (isLegend) el.classList.add('cell-legend');
       if (deployable) el.classList.add('cell-deployable');
       if (isDropTarget) el.classList.add('cell-drop-target');
+      if (isDraggingSource) el.classList.add('dragging-source');
       if (isRecallable) el.classList.add('cell-recallable');
       if (isDismissible) el.classList.add('cell-dismissible');
       if (isPreviewFace) el.classList.add('cell-face-preview');
@@ -3378,7 +3554,9 @@ class RuneCaravanApp {
       const effCost = getEffectiveCardCostForVehicle(c, veh);
       const effAt = getEffectiveCardAtForVehicle(c, veh);
       const affordable = this.engine.phase === 'deploy' && this.engine.mana >= effCost;
-      const isDraggingThis = Boolean(this.dragState?.isDragging && this.dragState.handIndex === idx);
+      const isDraggingThis = Boolean(
+        this.dragState?.isDragging && this.dragState.kind === 'hand' && this.dragState.handIndex === idx
+      );
       const costReduced = effCost < c.cost;
       const atBuffed = effAt > c.at;
       const atDebuffed = effAt < c.at;
@@ -3865,6 +4043,7 @@ class RuneCaravanApp {
       startQuickBattle: () => this.startQuickBattle(),
       startDraftMode: () => this.startDraftMode(),
       deployCard: (handIndex: number, cellIndex: number) => this.deployCard(handIndex, cellIndex),
+      repositionUnit: (fromCell: number, toCell: number) => this.repositionUnit(fromCell, toCell),
       recallUnit: (cellIndex: number) => this.recallUnit(cellIndex),
       dismissUnit: (cellIndex: number) => this.dismissUnit(cellIndex),
       startBattlePhase: () => this.startBattlePhase(),
