@@ -638,6 +638,14 @@ html, body {
   box-shadow: inset 0 0 16px rgba(255, 87, 109, 0.42);
 }
 
+.grid-cell.cell-inspectable {
+  cursor: pointer;
+}
+
+.grid-cell.cell-inspectable:hover {
+  filter: brightness(1.08);
+}
+
 .grid-cell.cell-deployable {
   cursor: pointer;
   border-color: rgba(72, 217, 255, 0.9);
@@ -3028,13 +3036,13 @@ button,
 /* ==================== FLOATING TIPS POPOVER ==================== */
 .tip-popover {
   position: fixed;
-  z-index: 80;
+  z-index: 2000;
   width: min(300px, calc(100vw - 20px));
   background: linear-gradient(180deg, rgba(24, 28, 54, 0.98) 0%, rgba(12, 15, 30, 0.99) 100%);
   border: 1.5px solid var(--gold-bright);
   border-radius: 10px;
   padding: 10px 12px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85), 0 0 14px rgba(233, 196, 106, 0.25);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.9), 0 0 18px rgba(233, 196, 106, 0.35);
   color: var(--text);
   pointer-events: auto;
 }
@@ -4671,6 +4679,16 @@ button,
 .unit-detail-badges .card-trait-pill {
   font-size: 11.5px;
   padding: 3px 8px;
+}
+
+.unit-detail-badges .tip-badge {
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease;
+}
+
+.unit-detail-badges .tip-badge:hover {
+  filter: brightness(1.18);
+  box-shadow: 0 0 8px rgba(233, 196, 106, 0.4);
 }
 
 .unit-detail-desc-box {

@@ -94,6 +94,7 @@ class RuneCaravanApp {
 
   // Floating Tips popover state
   private activeTipKey: string | null = null;
+  private activeTipAnchor: HTMLElement | null = null;
   private tipPinned = false;
 
   // Pending forced-dismiss target cell
@@ -549,27 +550,7 @@ class RuneCaravanApp {
       this.dismissFlavorOverlay();
     });
 
-    // Global delegated Keyword Tips (hover on mouse, tap/click on touch & desktop)
-    document.addEventListener('pointerover', (e) => {
-      if (e.pointerType !== 'mouse' || this.tipPinned) return;
-      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-tip]');
-      if (target && target.dataset.tip) {
-        this.showTipPopover(target.dataset.tip, target, false);
-      }
-    });
-
-    document.addEventListener('pointerout', (e) => {
-      if (e.pointerType !== 'mouse' || this.tipPinned) return;
-      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-tip]');
-      if (target) {
-        const related = e.relatedTarget as HTMLElement | null;
-        if (related && (related.closest('[data-tip]') === target || this.elTipPopover.contains(related))) {
-          return;
-        }
-        this.hideTipPopover();
-      }
-    });
-
+    // Global delegated Keyword Tips (unified click/tap on board, hand, and inside detail modals)
     document.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
@@ -577,11 +558,12 @@ class RuneCaravanApp {
 
       const tipEl = target.closest<HTMLElement>('[data-tip]');
       if (tipEl && tipEl.dataset.tip) {
-        // Stop propagation so tapping a keyword badge inside a card/modal shows the tip cleanly
+        // Stop propagation so clicking/tapping a keyword tag inside a card, board token, or modal opens the tip cleanly
         e.stopPropagation();
         e.preventDefault();
+        sound.unlock();
         sound.playSelect();
-        if (this.tipPinned && this.activeTipKey === tipEl.dataset.tip) {
+        if (this.tipPinned && this.activeTipKey === tipEl.dataset.tip && this.activeTipAnchor === tipEl) {
           this.hideTipPopover();
         } else {
           this.showTipPopover(tipEl.dataset.tip, tipEl, true);
@@ -594,7 +576,10 @@ class RuneCaravanApp {
       }
     }, true);
 
-    this.elBtnTipClose.addEventListener('click', () => {
+    this.elBtnTipClose.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      sound.playSelect();
       this.hideTipPopover();
     });
 
@@ -977,11 +962,24 @@ class RuneCaravanApp {
     });
   }
 
+  private hasActiveModal(): boolean {
+    return (
+      this.unitDetailTarget !== null ||
+      this.deckModalOpen ||
+      this.helpModalOpen ||
+      this.rankingModalOpen ||
+      this.pendingDismissCell !== null ||
+      this.resetScoreModalOpen ||
+      this.flavorOverlayOpen
+    );
+  }
+
   // ==================== TIPS POPOVER ====================
   private showTipPopover(tipKey: string, anchorEl: HTMLElement, pinned: boolean): void {
     const def = getTipDef(tipKey);
     if (!def) return;
     this.activeTipKey = tipKey;
+    this.activeTipAnchor = anchorEl;
     this.tipPinned = pinned;
 
     this.elTipPopoverTitle.textContent = `${def.icon} ${def.label}`;
@@ -1009,6 +1007,7 @@ class RuneCaravanApp {
 
   private hideTipPopover(): void {
     this.activeTipKey = null;
+    this.activeTipAnchor = null;
     this.tipPinned = false;
     if (this.elTipPopover) {
       this.elTipPopover.classList.add('hidden');
@@ -2484,6 +2483,11 @@ class RuneCaravanApp {
 
   private onCellHover(side: BoardSide | null, cellIndex: number | null): void {
     if (this.dragState?.isDragging) return;
+    if (this.hasActiveModal()) {
+      this.engine.hoveredPlayerCell = null;
+      this.hideInspect();
+      return;
+    }
     if (this.isMobileTouchInspectMode()) {
       this.engine.hoveredPlayerCell = null;
       return;
@@ -2529,7 +2533,7 @@ class RuneCaravanApp {
 
     const unit = this.engine.playerBoard[cellIndex];
     if (unit) {
-      if (this.isMobileTouchInspectMode()) {
+      if (unit.isVehicle || this.isMobileTouchInspectMode()) {
         this.openUnitDetailModal('player', cellIndex);
       } else {
         this.showInspect(this.formatUnitInspect(unit));
@@ -2541,11 +2545,7 @@ class RuneCaravanApp {
     if (this.engine.screen !== 'playing' && this.engine.screen !== 'gameover') return;
     const unit = this.engine.enemyBoard[cellIndex];
     if (unit) {
-      if (this.isMobileTouchInspectMode()) {
-        this.openUnitDetailModal('enemy', cellIndex);
-      } else {
-        this.showInspect(this.formatUnitInspect(unit));
-      }
+      this.openUnitDetailModal('enemy', cellIndex);
     }
   }
 
@@ -3413,6 +3413,7 @@ class RuneCaravanApp {
 
       el.className = 'grid-cell';
       if (isVehicle) el.classList.add('cell-vehicle', `vehicle-${side}`);
+      if (unit && (isVehicle || side === 'enemy')) el.classList.add('cell-inspectable');
       if (isLegend) el.classList.add('cell-legend');
       if (deployable) el.classList.add('cell-deployable');
       if (isDropTarget) el.classList.add('cell-drop-target');
@@ -3599,7 +3600,7 @@ class RuneCaravanApp {
       btn.addEventListener('pointerdown', (e) => this.onHandCardPointerDown(e, idx, btn));
       btn.addEventListener('click', () => this.onHandCardTap(idx));
       btn.addEventListener('mouseenter', () => {
-        if (!this.dragState?.isDragging && !this.isMobileTouchInspectMode()) {
+        if (!this.dragState?.isDragging && !this.isMobileTouchInspectMode() && !this.hasActiveModal()) {
           this.showInspect(this.formatCardInspect(c));
         }
       });
