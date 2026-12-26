@@ -134,11 +134,12 @@ export function generateRunId(): string {
   return `rc_${ts}_${rand}${rand2}`;
 }
 
-export function formatModeLabel(mode: string): string {
-  const normalized = mode.trim().toLowerCase();
+export function formatModeLabel(mode: unknown): string {
+  const str = String(mode ?? '').trim();
+  const normalized = str.toLowerCase();
   if (normalized === 'draft') return 'ドラフト';
   if (normalized === 'quick') return 'クイック';
-  return mode || '-';
+  return str || '-';
 }
 
 function classifyFetchError(err: unknown): string {
@@ -165,31 +166,51 @@ function classifyFetchError(err: unknown): string {
   return '通信エラーによりオンラインランキングに接続できませんでした。';
 }
 
-function extractRawList(data: unknown): unknown[] {
-  if (Array.isArray(data)) return data;
-  if (data && typeof data === 'object') {
-    const obj = data as Record<string, unknown>;
-    const candidateKeys = ['rankings', 'ranking', 'data', 'items', 'rows', 'records', 'entries', 'leaderboard', 'list'];
+function extractRawList(json: unknown): unknown[] {
+  const obj = json && typeof json === 'object' && !Array.isArray(json)
+    ? (json as Record<string, unknown>)
+    : null;
+  const direct = Array.isArray(json) ? json : (obj?.scores ?? obj?.data ?? []);
+  if (Array.isArray(direct) && direct.length > 0) {
+    return direct;
+  }
+  if (obj) {
+    const candidateKeys = ['rankings', 'ranking', 'items', 'rows', 'records', 'entries', 'leaderboard', 'list'];
     for (const key of candidateKeys) {
       if (Array.isArray(obj[key])) {
         return obj[key] as unknown[];
       }
     }
   }
-  return [];
+  return Array.isArray(direct) ? direct : [];
 }
 
 function normalizeEntry(raw: unknown, index: number): RankingEntry | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
 
-  const nicknameRaw = r.nickname ?? r.name ?? r.player ?? 'AAA';
-  const nickname = sanitizeNickname(String(nicknameRaw));
-  const score = Number(r.score ?? 0);
-  const stage = Number(r.stage ?? r.stageReached ?? 1);
-  const vehicle = String(r.vehicle ?? r.vehicleName ?? '汎用ビークル').trim() || '汎用ビークル';
-  const modeRaw = String(r.mode ?? 'quick').trim().toLowerCase();
-  const mode = modeRaw === 'draft' ? 'draft' : modeRaw === 'quick' ? 'quick' : String(r.mode ?? 'quick');
+  const nicknameCandidate =
+    (typeof r.nickname === 'string' && r.nickname.trim()) ||
+    (typeof r.name === 'string' && r.name.trim()) ||
+    (typeof r.player === 'string' && r.player.trim()) ||
+    (r.nickname != null && String(r.nickname).trim()) ||
+    (r.name != null && String(r.name).trim()) ||
+    'AAA';
+  const nickname = sanitizeNickname(String(nicknameCandidate));
+
+  const scoreRaw = typeof r.score === 'string' ? r.score.replace(/,/g, '') : r.score;
+  const scoreNum = Number(scoreRaw) || 0;
+  const score = Number.isFinite(scoreNum) ? Math.max(0, Math.floor(scoreNum)) : 0;
+
+  const stageSource = r.stage !== undefined && r.stage !== '' ? r.stage : r.stageReached;
+  const stageNum = Number(stageSource) || 1;
+  const stage = Number.isFinite(stageNum) ? Math.max(1, Math.floor(stageNum)) : 1;
+
+  const vehicle = String(r.vehicle ?? r.vehicleName ?? '').trim() || '汎用ビークル';
+  const modeStr = String(r.mode ?? '').trim();
+  const modeNorm = modeStr.toLowerCase();
+  const mode = modeNorm === 'draft' ? 'draft' : modeNorm === 'quick' ? 'quick' : modeStr || 'quick';
+
   const runId = typeof r.runId === 'string' ? r.runId : typeof r.run_id === 'string' ? r.run_id : undefined;
   const title =
     sanitizeTitle(r.title ?? r.playerTitle ?? r.badge ?? r.shogo) ??
@@ -205,8 +226,8 @@ function normalizeEntry(raw: unknown, index: number): RankingEntry | null {
     rank: Number.isFinite(Number(r.rank)) && Number(r.rank) > 0 ? Number(r.rank) : index + 1,
     nickname,
     title,
-    score: Number.isFinite(score) ? Math.max(0, Math.floor(score)) : 0,
-    stage: Number.isFinite(stage) ? Math.max(1, Math.floor(stage)) : 1,
+    score,
+    stage,
     vehicle,
     mode,
     runId,
@@ -230,9 +251,9 @@ export async function fetchOnlineRankings(): Promise<RankingFetchResult> {
     }
 
     const text = await res.text();
-    let parsed: unknown;
+    let json: unknown;
     try {
-      parsed = JSON.parse(text);
+      json = JSON.parse(text);
     } catch {
       return {
         ok: false,
@@ -241,8 +262,8 @@ export async function fetchOnlineRankings(): Promise<RankingFetchResult> {
       };
     }
 
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const obj = parsed as Record<string, unknown>;
+    if (json && typeof json === 'object' && !Array.isArray(json)) {
+      const obj = json as Record<string, unknown>;
       if (obj.ok === false || obj.error) {
         return {
           ok: false,
@@ -252,7 +273,7 @@ export async function fetchOnlineRankings(): Promise<RankingFetchResult> {
       }
     }
 
-    const rawList = extractRawList(parsed);
+    const rawList = extractRawList(json);
     const entries = rawList
       .map((item, idx) => normalizeEntry(item, idx))
       .filter((item): item is RankingEntry => item !== null)

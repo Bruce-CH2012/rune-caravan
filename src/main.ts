@@ -1440,6 +1440,8 @@ class RuneCaravanApp {
       return;
     }
 
+    console.log(`[Ranking] Rendering ${this.rankingEntries.length} entries`);
+
     if (this.rankingEntries.length === 0) {
       this.elRankingModalBody.innerHTML =
         '<div class="ranking-empty">まだ登録されたスコアがありません。最初の記録を刻みましょう！</div>';
@@ -1447,30 +1449,37 @@ class RuneCaravanApp {
     }
 
     const rowsHtml = this.rankingEntries
-      .map((entry) => {
+      .map((entry, idx) => {
+        const rankNum = Number(entry.rank) || idx + 1;
         const rankClass =
-          entry.rank === 1 ? ' rank-1' : entry.rank === 2 ? ' rank-2' : entry.rank === 3 ? ' rank-3' : '';
+          rankNum === 1 ? ' rank-1' : rankNum === 2 ? ' rank-2' : rankNum === 3 ? ' rank-3' : '';
         const isMine =
           Boolean(this.lastSubmittedRunId && entry.runId && entry.runId === this.lastSubmittedRunId);
-        const modeNorm = String(entry.mode).toLowerCase() === 'draft' ? 'draft' : 'quick';
-        const displayTitle = entry.title || (isMine ? this.achievements.selectedTitle : '');
+        const safeNickname = String(entry.nickname || 'AAA');
+        const safeScore = Number(entry.score) || 0;
+        const safeStage = Number(entry.stage) || 1;
+        const safeVehicle = String(entry.vehicle || '汎用ビークル');
+        const safeMode = String(entry.mode || 'quick');
+        const modeNorm = safeMode.toLowerCase() === 'draft' ? 'draft' : 'quick';
+        const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
+        const displayTitle = rawTitle || (isMine ? this.achievements.selectedTitle : '');
         const titleHtml = displayTitle
           ? `<span class="ranking-title-badge" title="${this.escapeHtml(displayTitle)}">【${this.escapeHtml(displayTitle)}】</span>`
           : '';
-        const fullTooltip = displayTitle ? `【${displayTitle}】 ${entry.nickname}` : entry.nickname;
+        const fullTooltip = displayTitle ? `【${displayTitle}】 ${safeNickname}` : safeNickname;
         return `
           <tr class="${isMine ? 'ranking-row-mine' : ''}">
-            <td class="ranking-rank-cell"><span class="rank-badge${rankClass}">${entry.rank}</span></td>
+            <td class="ranking-rank-cell"><span class="rank-badge${rankClass}">${rankNum}</span></td>
             <td class="ranking-name-cell" title="${this.escapeHtml(fullTooltip)}">
               <div class="ranking-player-wrap">
                 ${titleHtml}
-                <span class="ranking-nickname-text">${this.escapeHtml(entry.nickname)}</span>
+                <span class="ranking-nickname-text">${this.escapeHtml(safeNickname)}</span>
               </div>
             </td>
-            <td class="ranking-score-cell">${entry.score.toLocaleString()} pt</td>
-            <td class="ranking-stage-cell">STAGE ${entry.stage}</td>
-            <td class="ranking-vehicle-cell">${this.escapeHtml(entry.vehicle)}</td>
-            <td><span class="ranking-mode-pill mode-${modeNorm}">${this.escapeHtml(formatModeLabel(entry.mode))}</span></td>
+            <td class="ranking-score-cell">${safeScore.toLocaleString()} pt</td>
+            <td class="ranking-stage-cell">STAGE ${safeStage}</td>
+            <td class="ranking-vehicle-cell">${this.escapeHtml(safeVehicle)}</td>
+            <td><span class="ranking-mode-pill mode-${modeNorm}">${this.escapeHtml(formatModeLabel(safeMode))}</span></td>
           </tr>
         `;
       })
