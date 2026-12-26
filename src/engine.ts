@@ -158,6 +158,7 @@ export class GameEngine {
   public playerNextTurnBonusMana = 0;
   public score = 0;
   public isQuickStartRun = false;
+  public stageUsedHighCost = false;
 
   public playerVehicleDef: VehicleDef = DEFAULT_VEHICLE_DEF;
   public enemyVehicleDef: VehicleDef = DEFAULT_VEHICLE_DEF;
@@ -449,6 +450,7 @@ export class GameEngine {
     this.playerFacing = null;
     this.enemyFacing = null;
     this.stageClearSummary = null;
+    this.stageUsedHighCost = false;
     this.lastEnemyVehicleHit = '交戦による累積ダメージ';
     this.lastPlayerVehicleHit = '交戦による累積ダメージ';
 
@@ -908,6 +910,14 @@ export class GameEngine {
   public snapshotTurnStartVehicleHp(): void {
     this.turnStartPlayerVehHp = this.getPlayerVehicleHp();
     this.turnStartEnemyVehHp = this.getEnemyVehicleHp();
+    if (!this.stageUsedHighCost) {
+      for (const u of this.playerBoard) {
+        if (u && !u.isVehicle && u.def.cost >= 4) {
+          this.stageUsedHighCost = true;
+          break;
+        }
+      }
+    }
   }
 
   public applyTurnEndVehicleAbilities(): HealEffect[] {

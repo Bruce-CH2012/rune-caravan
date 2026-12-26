@@ -272,6 +272,10 @@ export interface GameHandle {
     handCount: number;
     playerUnits: number;
     enemyUnits: number;
+    selectedTitle?: string;
+    unlockedAchievementsCount?: number;
+    totalAchievementsCount?: number;
+    achievementsModalOpen?: boolean;
     player: { x: number; y: number; hp: number };
     [key: string]: unknown;
   };
@@ -295,6 +299,8 @@ export interface GameHandle {
   openDeckModal?(): void;
   openHelpModal?(): void;
   openRankingModal?(): void;
+  openAchievementsModal?(): void;
+  selectTitle?(title: string): boolean;
 }
 
 declare global {

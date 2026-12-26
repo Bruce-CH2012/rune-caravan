@@ -5303,3 +5303,501 @@ body.is-dragging-card * {
 
 
 
+
+/* ==================== VER 1.2 ACHIEVEMENTS & TITLES SYSTEM ==================== */
+
+.achievements-cta {
+  border-color: rgba(233, 196, 106, 0.58);
+  color: #ffe8a3;
+}
+
+.achievements-cta:hover {
+  border-color: rgba(255, 224, 128, 0.85);
+  background: rgba(233, 196, 106, 0.16);
+}
+
+.result-ranking-head-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.result-ach-open-btn {
+  border-color: rgba(233, 196, 106, 0.55);
+  background: rgba(58, 42, 16, 0.72);
+  color: #ffe69a;
+}
+
+.result-ach-open-btn:hover {
+  background: rgba(84, 60, 20, 0.88);
+}
+
+.result-title-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #d7deee;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(233, 196, 106, 0.08);
+  border: 1px solid rgba(233, 196, 106, 0.25);
+}
+
+.result-title-label {
+  color: #b8c2da;
+  font-size: 11.5px;
+}
+
+.result-title-badge {
+  color: var(--gold-bright);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.result-title-change-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(233, 196, 106, 0.45);
+  background: rgba(30, 36, 62, 0.85);
+  color: #ffe9ad;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.result-title-change-btn:hover {
+  background: rgba(52, 60, 96, 0.95);
+}
+
+/* Ranking player name + title badge */
+.ranking-player-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ranking-title-badge {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(233, 196, 106, 0.16);
+  border: 1px solid rgba(233, 196, 106, 0.42);
+  color: #ffe28a;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ranking-nickname-text {
+  font-weight: 700;
+  color: #fff8e6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Achievements & Titles Modal */
+#achievements-modal {
+  z-index: 66;
+}
+
+.achievements-frame {
+  max-width: 780px;
+  max-height: 90dvh;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+  text-align: left;
+}
+
+.achievements-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(14, 18, 34, 0.88);
+  border: 1px solid rgba(233, 196, 106, 0.34);
+}
+
+.ach-summary-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ach-equipped-label {
+  font-size: 12px;
+  color: #c2cbe0;
+}
+
+.ach-equipped-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(233, 196, 106, 0.25), rgba(168, 120, 34, 0.3));
+  border: 1px solid rgba(255, 224, 128, 0.65);
+  color: #fff0b8;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.ach-summary-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: #dce3f5;
+}
+
+.ach-summary-stats strong {
+  color: var(--gold-bright);
+}
+
+.achievements-body {
+  flex: 1;
+  min-height: 180px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 4px;
+}
+
+.ach-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 10px;
+}
+
+.ach-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(12, 16, 30, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.ach-card.unlocked {
+  border-color: rgba(233, 196, 106, 0.56);
+  background: linear-gradient(155deg, rgba(34, 28, 16, 0.88), rgba(14, 18, 34, 0.92));
+}
+
+.ach-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ach-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.ach-card.unlocked .ach-icon {
+  background: rgba(233, 196, 106, 0.2);
+  border-color: rgba(255, 224, 128, 0.55);
+}
+
+.ach-head-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.ach-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fff8e6;
+}
+
+.ach-card:not(.unlocked) .ach-name {
+  color: #b7c0d6;
+}
+
+.ach-status-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ach-status-pill.done {
+  background: rgba(92, 230, 160, 0.18);
+  border: 1px solid rgba(92, 230, 160, 0.5);
+  color: #8cf5c1;
+}
+
+.ach-status-pill.locked {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #9ba5bf;
+}
+
+.ach-desc {
+  font-size: 12px;
+  color: #cfd7ec;
+  line-height: 1.4;
+}
+
+.ach-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ach-progress-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.ach-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5cc8ff, #8ee7ff);
+  transition: width 0.25s ease;
+}
+
+.ach-card.unlocked .ach-progress-fill {
+  background: linear-gradient(90deg, #e9c46a, #ffe28a);
+}
+
+.ach-progress-text {
+  font-size: 11px;
+  color: #b7c2dc;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ach-reward-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  color: #d9c48c;
+}
+
+.ach-equip-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(233, 196, 106, 0.55);
+  background: rgba(233, 196, 106, 0.16);
+  color: #ffe9ad;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ach-equip-btn:hover {
+  background: rgba(233, 196, 106, 0.3);
+}
+
+.ach-equip-btn.equipped {
+  border-color: rgba(92, 230, 160, 0.55);
+  background: rgba(92, 230, 160, 0.16);
+  color: #8cf5c1;
+  cursor: default;
+}
+
+/* Title Selector Grid */
+.titles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.title-option-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(14, 18, 34, 0.86);
+  color: #edf1ff;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.title-option-card:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(255, 224, 128, 0.65);
+  background: rgba(34, 30, 20, 0.9);
+}
+
+.title-option-card.active {
+  border-color: #ffe07d;
+  background: linear-gradient(150deg, rgba(64, 48, 16, 0.9), rgba(22, 26, 46, 0.94));
+  box-shadow: 0 0 0 1px rgba(255, 224, 128, 0.35), 0 4px 14px rgba(233, 196, 106, 0.18);
+}
+
+.title-option-card:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.title-opt-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.title-opt-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffe8a3;
+}
+
+.title-option-card:disabled .title-opt-name {
+  color: #9fa8bf;
+}
+
+.title-opt-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.title-opt-badge.equipped {
+  background: rgba(92, 230, 160, 0.2);
+  border: 1px solid rgba(92, 230, 160, 0.55);
+  color: #8cf5c1;
+}
+
+.title-opt-badge.locked {
+  background: rgba(255, 255, 255, 0.08);
+  color: #9ba5bf;
+}
+
+.title-opt-hint {
+  font-size: 11px;
+  color: #b7c2dc;
+  line-height: 1.35;
+}
+
+/* Non-intrusive Achievement Unlock Toast */
+.achievement-toast-container {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 56px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(92vw, 380px);
+}
+
+.achievement-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(24, 22, 38, 0.96), rgba(46, 34, 14, 0.96));
+  border: 1.5px solid rgba(255, 218, 117, 0.82);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 18px rgba(233, 196, 106, 0.25);
+  color: #fff8e6;
+  opacity: 0;
+  transform: translateY(-14px) scale(0.96);
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.achievement-toast.visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.achievement-toast-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+  background: rgba(233, 196, 106, 0.22);
+  border: 1px solid rgba(255, 224, 128, 0.65);
+}
+
+.achievement-toast-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.achievement-toast-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffe07d;
+}
+
+.achievement-toast-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.achievement-toast-sub {
+  font-size: 11.5px;
+  color: #e4d4a6;
+}
+
+@media (max-width: 640px) {
+  .achievements-frame {
+    padding: 12px 14px;
+  }
+  .ach-list,
+  .titles-grid {
+    grid-template-columns: 1fr;
+  }
+  .achievement-toast-container {
+    top: calc(env(safe-area-inset-top, 0px) + 48px);
+  }
+}

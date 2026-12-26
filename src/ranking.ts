@@ -2,15 +2,18 @@ export const RANKING_ENDPOINT_URL =
   'https://script.google.com/macros/s/AKfycbwfwO-D9BDo2bUmT_Zth3odPshbzIEk-FeSAD67x05T3ucc_vsMeGJtLroRuWuDcKFu/exec';
 
 const NICKNAME_STORAGE_KEY = 'rune_caravan_nickname_v1';
+const RUN_TITLE_MAP_STORAGE_KEY = 'rune_caravan_run_titles_v1';
 const REQUEST_TIMEOUT_MS = 10000;
 
 let memoryNickname = '';
+const memoryRunTitles = new Map<string, string>();
 
 export type RankingMode = 'quick' | 'draft';
 
 export interface RankingEntry {
   rank: number;
   nickname: string;
+  title?: string;
   score: number;
   stage: number;
   vehicle: string;
@@ -21,6 +24,7 @@ export interface RankingEntry {
 
 export interface RankingSubmitPayload {
   nickname: string;
+  title?: string;
   score: number;
   stage: number;
   vehicle: string;
@@ -43,6 +47,51 @@ export function sanitizeNickname(raw: string): string {
   const trimmed = raw.replace(/[\r\n\t]+/g, ' ').trim();
   if (!trimmed) return 'AAA';
   return Array.from(trimmed).slice(0, 20).join('');
+}
+
+export function sanitizeTitle(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.replace(/[\r\n\t]+/g, ' ').trim();
+  if (!trimmed) return undefined;
+  return Array.from(trimmed).slice(0, 24).join('');
+}
+
+export function rememberSubmittedRunTitle(runId: string, title?: string): void {
+  const cleanTitle = sanitizeTitle(title);
+  if (!runId || !cleanTitle) return;
+  memoryRunTitles.set(runId, cleanTitle);
+  try {
+    const raw = window.localStorage.getItem(RUN_TITLE_MAP_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    const next: Record<string, string> = parsed && typeof parsed === 'object' ? { ...parsed } : {};
+    next[runId] = cleanTitle;
+    const keys = Object.keys(next);
+    if (keys.length > 40) {
+      for (const oldKey of keys.slice(0, keys.length - 40)) {
+        delete next[oldKey];
+      }
+    }
+    window.localStorage.setItem(RUN_TITLE_MAP_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getRememberedRunTitle(runId?: string): string | undefined {
+  if (!runId) return undefined;
+  const mem = memoryRunTitles.get(runId);
+  if (mem) return mem;
+  try {
+    const raw = window.localStorage.getItem(RUN_TITLE_MAP_STORAGE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object') {
+      return sanitizeTitle(parsed[runId]);
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
 }
 
 export function loadSavedNickname(): string {
@@ -142,6 +191,9 @@ function normalizeEntry(raw: unknown, index: number): RankingEntry | null {
   const modeRaw = String(r.mode ?? 'quick').trim().toLowerCase();
   const mode = modeRaw === 'draft' ? 'draft' : modeRaw === 'quick' ? 'quick' : String(r.mode ?? 'quick');
   const runId = typeof r.runId === 'string' ? r.runId : typeof r.run_id === 'string' ? r.run_id : undefined;
+  const title =
+    sanitizeTitle(r.title ?? r.playerTitle ?? r.badge ?? r.shogo) ??
+    getRememberedRunTitle(runId);
   const createdAt =
     typeof r.createdAt === 'string'
       ? r.createdAt
@@ -152,6 +204,7 @@ function normalizeEntry(raw: unknown, index: number): RankingEntry | null {
   return {
     rank: Number.isFinite(Number(r.rank)) && Number(r.rank) > 0 ? Number(r.rank) : index + 1,
     nickname,
+    title,
     score: Number.isFinite(score) ? Math.max(0, Math.floor(score)) : 0,
     stage: Number.isFinite(stage) ? Math.max(1, Math.floor(stage)) : 1,
     vehicle,
@@ -221,7 +274,9 @@ export async function fetchOnlineRankings(): Promise<RankingFetchResult> {
   }
 }
 
-export async function submitOnlineScore(payload: RankingSubmitPayload): Promise<RankingSubmitResult> {
+async function postOnlineScoreOnce(
+  bodyObj: Record<string, unknown>
+): Promise<{ ok: boolean; serverRejected?: boolean; errorMessage?: string }> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
@@ -231,12 +286,16 @@ export async function submitOnlineScore(payload: RankingSubmitPayload): Promise<
       headers: {
         'Content-Type': 'text/plain;charset=utf-8',
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(bodyObj),
       signal: controller.signal,
     });
 
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+      return {
+        ok: false,
+        serverRejected: res.status >= 400 && res.status < 600,
+        errorMessage: `サーバー応答エラー（HTTP ${res.status}）`,
+      };
     }
 
     const text = await res.text();
@@ -246,6 +305,7 @@ export async function submitOnlineScore(payload: RankingSubmitPayload): Promise<
         if (parsed && typeof parsed === 'object' && (parsed.ok === false || parsed.error)) {
           return {
             ok: false,
+            serverRejected: true,
             errorMessage: typeof parsed.error === 'string' ? parsed.error : 'スコア登録に失敗しました。',
           };
         }
@@ -258,6 +318,7 @@ export async function submitOnlineScore(payload: RankingSubmitPayload): Promise<
   } catch (err) {
     return {
       ok: false,
+      serverRejected: false,
       errorMessage: classifyFetchError(err),
     };
   } finally {
@@ -265,9 +326,46 @@ export async function submitOnlineScore(payload: RankingSubmitPayload): Promise<
   }
 }
 
+export async function submitOnlineScore(payload: RankingSubmitPayload): Promise<RankingSubmitResult> {
+  const cleanTitle = sanitizeTitle(payload.title);
+  const baseBody: Record<string, unknown> = {
+    nickname: payload.nickname,
+    score: payload.score,
+    stage: payload.stage,
+    vehicle: payload.vehicle,
+    mode: payload.mode,
+    runId: payload.runId,
+  };
+
+  const withTitleBody: Record<string, unknown> = cleanTitle
+    ? { ...baseBody, title: cleanTitle }
+    : baseBody;
+
+  const first = await postOnlineScoreOnce(withTitleBody);
+  if (first.ok) {
+    if (cleanTitle) {
+      rememberSubmittedRunTitle(payload.runId, cleanTitle);
+    }
+    return { ok: true };
+  }
+
+  // If the GAS endpoint rejected the payload when `title` was included, retry safely without `title`
+  if (cleanTitle && first.serverRejected) {
+    const fallback = await postOnlineScoreOnce(baseBody);
+    if (fallback.ok) {
+      rememberSubmittedRunTitle(payload.runId, cleanTitle);
+      return { ok: true };
+    }
+    return { ok: false, errorMessage: fallback.errorMessage ?? first.errorMessage };
+  }
+
+  return { ok: false, errorMessage: first.errorMessage };
+}
+
 export function buildShareScoreText(opts: {
   hasCurrentRun: boolean;
   nickname: string;
+  title?: string;
   score: number;
   stage: number;
   vehicle: string;
@@ -276,12 +374,14 @@ export function buildShareScoreText(opts: {
   bestStage: number;
   wins: number;
 }): string {
+  const cleanTitle = sanitizeTitle(opts.title);
+  const titlePrefix = cleanTitle ? `【${cleanTitle}】` : '';
   if (opts.hasCurrentRun) {
     const nick = sanitizeNickname(opts.nickname);
-    return `【Rune Caravan】ニックネーム: ${nick} / SCORE: ${opts.score.toLocaleString()} pt / 到達: STAGE ${opts.stage} / ビークル: ${opts.vehicle} / モード: ${formatModeLabel(opts.mode)}`;
+    return `【Rune Caravan】${titlePrefix}${nick} / SCORE: ${opts.score.toLocaleString()} pt / 到達: STAGE ${opts.stage} / ビークル: ${opts.vehicle} / モード: ${formatModeLabel(opts.mode)}`;
   }
   const bestStage = Math.max(1, opts.bestStage);
-  return `【Rune Caravan】自己ベスト: ${opts.bestScore.toLocaleString()} pt / 最高到達: STAGE ${bestStage} / 通算クリア: ${opts.wins}`;
+  return `【Rune Caravan】${titlePrefix}自己ベスト: ${opts.bestScore.toLocaleString()} pt / 最高到達: STAGE ${bestStage} / 通算クリア: ${opts.wins}`;
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {

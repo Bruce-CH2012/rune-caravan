@@ -202,6 +202,7 @@
         </div>
         <div class="title-sub-actions">
           <button type="button" id="btn-title-help" class="ghost-cta">？ 用語・ルールヘルプを見る</button>
+          <button type="button" id="btn-title-achievements" class="ghost-cta achievements-cta">🏅 実績・称号</button>
           <button type="button" id="btn-title-ranking" class="ghost-cta ranking-cta">🏆 ランキング</button>
           <button type="button" id="btn-score-reset" class="ghost-cta score-reset-cta">スコアリセット</button>
         </div>
@@ -264,7 +265,15 @@
         <div id="result-ranking-box" class="result-ranking-box" aria-label="オンラインランキング登録">
           <div class="result-ranking-head">
             <span class="result-ranking-title">✦ オンラインランキング登録</span>
-            <button type="button" id="btn-result-ranking" class="result-ranking-open-btn">🏆 ランキングを見る</button>
+            <div class="result-ranking-head-btns">
+              <button type="button" id="btn-result-achievements" class="result-ranking-open-btn result-ach-open-btn">🏅 実績・称号</button>
+              <button type="button" id="btn-result-ranking" class="result-ranking-open-btn">🏆 ランキングを見る</button>
+            </div>
+          </div>
+          <div class="result-title-strip">
+            <span class="result-title-label">送信称号：</span>
+            <span id="result-selected-title" class="result-title-badge">【見習い司令官】</span>
+            <button type="button" id="btn-result-change-title" class="result-title-change-btn">称号を変更</button>
           </div>
           <div class="ranking-submit-row">
             <input type="text" id="ranking-nickname-input" class="ranking-nickname-input" maxlength="20" placeholder="ニックネーム（最大20文字・未入力はAAA）" autocomplete="nickname" aria-label="ランキング登録用ニックネーム">
@@ -307,7 +316,7 @@
       <div class="overlay-frame dismiss-frame">
         <div class="dismiss-badge">RESET RECORD</div>
         <h2 id="reset-score-title" class="dismiss-title">スコア・記録のリセット</h2>
-        <p class="dismiss-desc">これまでの「自己ベスト」「最高到達STAGE」「通算クリア数」などの保存成績をすべて消去し、チュートリアル表示も初期状態（ON）に戻します。<br>よろしいですか？</p>
+        <p class="dismiss-desc">これまでの「自己ベスト」「最高到達STAGE」「通算クリア数」「実績・称号」などの保存成績をすべて消去し、チュートリアル表示も初期状態（ON）に戻します。<br>よろしいですか？</p>
         <div class="title-actions dismiss-actions">
           <button type="button" id="btn-reset-score-confirm" class="danger-cta">OK（リセットする）</button>
           <button type="button" id="btn-reset-score-cancel" class="secondary-cta">キャンセル</button>
@@ -385,6 +394,25 @@
       </div>
     </section>
 
+    <!-- Achievements & Titles Modal -->
+    <section id="achievements-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="achievements-modal-title">
+      <div class="overlay-frame achievements-frame">
+        <div class="modal-top-bar">
+          <div>
+            <div class="modal-kicker">ACHIEVEMENTS &amp; TITLES</div>
+            <h2 id="achievements-modal-title" class="modal-title">🏅 実績・称号</h2>
+          </div>
+          <button type="button" id="btn-achievements-close" class="modal-close-btn" aria-label="実績・称号を閉じる">✕ 閉じる</button>
+        </div>
+        <div id="achievements-summary" class="achievements-summary"></div>
+        <div class="result-tabs achievements-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected="true" id="btn-ach-tab-list" class="result-tab-btn active">実績一覧</button>
+          <button type="button" role="tab" aria-selected="false" id="btn-ach-tab-titles" class="result-tab-btn">称号選択</button>
+        </div>
+        <div id="achievements-body" class="achievements-body"></div>
+      </div>
+    </section>
+
     <!-- Stage 1 Quick Start Speech-Bubble Tutorial -->
     <div id="tutorial-layer" class="tutorial-layer hidden" aria-live="polite">
       <button type="button" id="btn-tutorial-skip" class="tutorial-skip-btn">チュートリアルをスキップ</button>
@@ -423,6 +451,9 @@
         </div>
       </div>
     </section>
+
+    <!-- Non-intrusive Achievement Unlock Toast Container -->
+    <div id="achievement-toast-container" class="achievement-toast-container" aria-live="polite" aria-atomic="true"></div>
   </div>
 
   <script src="dist/bundle.js"></script>

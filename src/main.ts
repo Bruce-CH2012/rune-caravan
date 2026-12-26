@@ -1,3 +1,17 @@
+import {
+  ACHIEVEMENT_DEFS,
+  AchievementDef,
+  AchievementSaveData,
+  evaluateNewAchievements,
+  getAvailableTitles,
+  getUnlockedCount,
+  isTitleUnlocked,
+  loadAchievements,
+  loadAchievementsSync,
+  mergeAchievementData,
+  resetAchievements,
+  saveAchievements,
+} from './achievements';
 import { sound } from './audio';
 import {
   ATTACK_RANGE_LABEL,
@@ -49,7 +63,10 @@ class RuneCaravanApp {
   private engine = new GameEngine();
   private vfx: VfxCanvas;
   private stats: SavedStats = loadStatsSync();
+  private achievements: AchievementSaveData = loadAchievementsSync();
   private runStartBestScore = 0;
+  private lastSyncedRunKills = 0;
+  private lastSyncedRunScore = 0;
 
   private paused = false;
   private rafId = 0;
@@ -80,6 +97,13 @@ class RuneCaravanApp {
   private deckModalTab: 'pile' | 'full' = 'pile';
   private helpModalOpen = false;
   private helpModalTab: 'keywords' | 'rules' | 'vehicles' = 'keywords';
+
+  // Achievements & Titles modal & toast state
+  private achievementsModalOpen = false;
+  private achievementsModalTab: 'list' | 'titles' = 'list';
+  private achievementToastQueue: AchievementDef[] = [];
+  private activeToastVisible = false;
+  private activeToastTimer: number | null = null;
 
   // Online ranking state
   private rankingModalOpen = false;
@@ -282,6 +306,17 @@ class RuneCaravanApp {
   private elBtnRankingRefresh!: HTMLButtonElement;
   private elRankingModalBody!: HTMLElement;
 
+  // Achievements & Titles modal + toast
+  private elAchievementsModal!: HTMLElement;
+  private elAchievementsSummary!: HTMLElement;
+  private elBtnAchTabList!: HTMLButtonElement;
+  private elBtnAchTabTitles!: HTMLButtonElement;
+  private elAchievementsBody!: HTMLElement;
+  private elAchievementToastContainer!: HTMLElement;
+  private elResultSelectedTitle!: HTMLElement;
+  private elBtnResultAchievements!: HTMLButtonElement;
+  private elBtnResultChangeTitle!: HTMLButtonElement;
+
   // Stage 1 Quick Start tutorial
   private elManaPanel!: HTMLElement;
   private elTutorialLayer!: HTMLElement;
@@ -448,6 +483,16 @@ class RuneCaravanApp {
     this.elRankingModal = document.getElementById('ranking-modal')!;
     this.elBtnRankingRefresh = document.getElementById('btn-ranking-refresh') as HTMLButtonElement;
     this.elRankingModalBody = document.getElementById('ranking-modal-body')!;
+
+    this.elAchievementsModal = document.getElementById('achievements-modal')!;
+    this.elAchievementsSummary = document.getElementById('achievements-summary')!;
+    this.elBtnAchTabList = document.getElementById('btn-ach-tab-list') as HTMLButtonElement;
+    this.elBtnAchTabTitles = document.getElementById('btn-ach-tab-titles') as HTMLButtonElement;
+    this.elAchievementsBody = document.getElementById('achievements-body')!;
+    this.elAchievementToastContainer = document.getElementById('achievement-toast-container')!;
+    this.elResultSelectedTitle = document.getElementById('result-selected-title')!;
+    this.elBtnResultAchievements = document.getElementById('btn-result-achievements') as HTMLButtonElement;
+    this.elBtnResultChangeTitle = document.getElementById('btn-result-change-title') as HTMLButtonElement;
     this.elRankingNicknameInput.value = loadSavedNickname();
 
     this.elTutorialLayer = document.getElementById('tutorial-layer')!;
@@ -600,6 +645,12 @@ class RuneCaravanApp {
       sound.unlock();
       sound.playSelect();
       this.openHelpModal('keywords');
+    });
+
+    document.getElementById('btn-title-achievements')!.addEventListener('click', () => {
+      sound.unlock();
+      sound.playSelect();
+      this.openAchievementsModal('list');
     });
 
     document.getElementById('btn-title-ranking')!.addEventListener('click', () => {
@@ -831,6 +882,42 @@ class RuneCaravanApp {
       }
     });
 
+    // Achievements & Titles modal
+    this.elBtnResultAchievements.addEventListener('click', () => {
+      sound.unlock();
+      sound.playSelect();
+      this.openAchievementsModal('list');
+    });
+
+    this.elBtnResultChangeTitle.addEventListener('click', () => {
+      sound.unlock();
+      sound.playSelect();
+      this.openAchievementsModal('titles');
+    });
+
+    document.getElementById('btn-achievements-close')!.addEventListener('click', () => {
+      sound.playSelect();
+      this.closeAchievementsModal();
+    });
+
+    this.elAchievementsModal.addEventListener('click', (e) => {
+      if (e.target === this.elAchievementsModal) {
+        this.closeAchievementsModal();
+      }
+    });
+
+    this.elBtnAchTabList.addEventListener('click', () => {
+      sound.playSelect();
+      this.achievementsModalTab = 'list';
+      this.renderAchievementsModal();
+    });
+
+    this.elBtnAchTabTitles.addEventListener('click', () => {
+      sound.playSelect();
+      this.achievementsModalTab = 'titles';
+      this.renderAchievementsModal();
+    });
+
     // Battle & utility buttons
     this.elBtnBattle.addEventListener('click', () => {
       sound.unlock();
@@ -888,6 +975,10 @@ class RuneCaravanApp {
           this.hideTipPopover();
           return;
         }
+        if (this.achievementsModalOpen) {
+          this.closeAchievementsModal();
+          return;
+        }
         if (this.rankingModalOpen) {
           this.closeRankingModal();
           return;
@@ -914,6 +1005,7 @@ class RuneCaravanApp {
         }
       }
       if (
+        this.achievementsModalOpen ||
         this.rankingModalOpen ||
         this.resetScoreModalOpen ||
         this.pendingDismissCell !== null ||
@@ -968,6 +1060,7 @@ class RuneCaravanApp {
       this.deckModalOpen ||
       this.helpModalOpen ||
       this.rankingModalOpen ||
+      this.achievementsModalOpen ||
       this.pendingDismissCell !== null ||
       this.resetScoreModalOpen ||
       this.flavorOverlayOpen
@@ -1276,6 +1369,7 @@ class RuneCaravanApp {
     const run = this.getCurrentRunRankingSummary();
     const highScoreVal = Math.max(this.stats.bestScore, run.hasCurrentRun ? run.score : 0);
     const bestStageVal = Math.max(1, this.stats.bestStage, run.hasCurrentRun ? run.stage : 1);
+    const titleStr = this.achievements.selectedTitle;
     const currentRunLine = run.hasCurrentRun
       ? `<span>今回の記録：<strong>${run.score.toLocaleString()} pt</strong>（STAGE ${run.stage}／${this.escapeHtml(run.vehicle)}／${formatModeLabel(run.mode)}）</span>`
       : '';
@@ -1286,6 +1380,7 @@ class RuneCaravanApp {
         <div class="ranking-local-best">
           <div class="ranking-local-best-title">✦ ローカル自己ベスト記録（オフライン表示）</div>
           <div class="ranking-local-best-stats">
+            <span>装備称号：<span class="ranking-title-badge">【${this.escapeHtml(titleStr)}】</span></span>
             <span>自己ベスト：<strong>${highScoreVal.toLocaleString()} pt</strong></span>
             <span>最高到達：<strong>STAGE ${bestStageVal}</strong></span>
             <span>通算クリア：<strong>${this.stats.wins}</strong></span>
@@ -1306,6 +1401,7 @@ class RuneCaravanApp {
     const text = buildShareScoreText({
       hasCurrentRun: run.hasCurrentRun,
       nickname,
+      title: this.achievements.selectedTitle,
       score: run.score,
       stage: run.stage,
       vehicle: run.vehicle,
@@ -1357,10 +1453,20 @@ class RuneCaravanApp {
         const isMine =
           Boolean(this.lastSubmittedRunId && entry.runId && entry.runId === this.lastSubmittedRunId);
         const modeNorm = String(entry.mode).toLowerCase() === 'draft' ? 'draft' : 'quick';
+        const displayTitle = entry.title || (isMine ? this.achievements.selectedTitle : '');
+        const titleHtml = displayTitle
+          ? `<span class="ranking-title-badge" title="${this.escapeHtml(displayTitle)}">【${this.escapeHtml(displayTitle)}】</span>`
+          : '';
+        const fullTooltip = displayTitle ? `【${displayTitle}】 ${entry.nickname}` : entry.nickname;
         return `
           <tr class="${isMine ? 'ranking-row-mine' : ''}">
             <td class="ranking-rank-cell"><span class="rank-badge${rankClass}">${entry.rank}</span></td>
-            <td class="ranking-name-cell" title="${this.escapeHtml(entry.nickname)}">${this.escapeHtml(entry.nickname)}</td>
+            <td class="ranking-name-cell" title="${this.escapeHtml(fullTooltip)}">
+              <div class="ranking-player-wrap">
+                ${titleHtml}
+                <span class="ranking-nickname-text">${this.escapeHtml(entry.nickname)}</span>
+              </div>
+            </td>
             <td class="ranking-score-cell">${entry.score.toLocaleString()} pt</td>
             <td class="ranking-stage-cell">STAGE ${entry.stage}</td>
             <td class="ranking-vehicle-cell">${this.escapeHtml(entry.vehicle)}</td>
@@ -1376,7 +1482,7 @@ class RuneCaravanApp {
           <thead>
             <tr>
               <th>順位</th>
-              <th>ニックネーム</th>
+              <th>称号・ニックネーム</th>
               <th>SCORE</th>
               <th>STAGE</th>
               <th>ビークル</th>
@@ -1391,6 +1497,10 @@ class RuneCaravanApp {
 
   private renderResultRankingBox(): void {
     const alreadySubmitted = this.submittedRunIds.has(this.currentRunId);
+
+    if (this.elResultSelectedTitle) {
+      this.elResultSelectedTitle.textContent = `【${this.achievements.selectedTitle}】`;
+    }
 
     if (document.activeElement !== this.elRankingNicknameInput && !this.elRankingNicknameInput.value) {
       this.elRankingNicknameInput.value = loadSavedNickname();
@@ -1451,6 +1561,7 @@ class RuneCaravanApp {
 
     const run = this.getCurrentRunRankingSummary();
     const runId = this.currentRunId;
+    const selectedTitle = this.achievements.selectedTitle;
 
     this.submittingRanking = true;
     this.rankingSubmitMessage = { kind: 'info', text: 'オンラインランキングへ送信中…' };
@@ -1458,6 +1569,7 @@ class RuneCaravanApp {
 
     const res = await submitOnlineScore({
       nickname,
+      title: selectedTitle,
       score: run.score,
       stage: run.stage,
       vehicle: run.vehicle,
@@ -1472,7 +1584,7 @@ class RuneCaravanApp {
       this.lastSubmittedRunId = runId;
       this.rankingSubmitMessage = {
         kind: 'ok',
-        text: `「${nickname}」でランキングに登録しました！一覧を更新します。`,
+        text: `【${selectedTitle}】「${nickname}」でランキングに登録しました！一覧を更新します。`,
       };
       this.renderResultRankingBox();
       this.openRankingModal();
@@ -1482,6 +1594,253 @@ class RuneCaravanApp {
         text: res.errorMessage ?? '送信できませんでした。下のコピー機能をご利用ください。',
       };
       this.renderResultRankingBox();
+    }
+  }
+
+  // ==================== ACHIEVEMENTS & TITLES (VER 1.2) ====================
+  public openAchievementsModal(tab: 'list' | 'titles' = 'list'): void {
+    this.hideTipPopover();
+    this.achievementsModalTab = tab;
+    this.achievementsModalOpen = true;
+    this.elAchievementsModal.classList.remove('hidden');
+    this.renderAchievementsModal();
+    this.updateTutorialUI();
+    this.syncWindowState();
+  }
+
+  private closeAchievementsModal(): void {
+    this.achievementsModalOpen = false;
+    this.hideTipPopover();
+    if (this.elAchievementsModal) {
+      this.elAchievementsModal.classList.add('hidden');
+    }
+    this.updateTutorialUI();
+    this.syncWindowState();
+  }
+
+  public selectTitle(title: string): boolean {
+    if (!isTitleUnlocked(this.achievements, title)) return false;
+    this.achievements.selectedTitle = title;
+    saveAchievements(this.achievements).catch(() => {});
+    this.renderTitleRecord();
+    this.renderResultRankingBox();
+    if (this.achievementsModalOpen) {
+      this.renderAchievementsModal();
+    }
+    if (this.rankingModalOpen) {
+      this.renderRankingModal();
+    }
+    this.syncWindowState();
+    return true;
+  }
+
+  private renderAchievementsModal(): void {
+    const unlockedCount = getUnlockedCount(this.achievements);
+    const totalCount = ACHIEVEMENT_DEFS.length;
+
+    this.elBtnAchTabList.classList.toggle('active', this.achievementsModalTab === 'list');
+    this.elBtnAchTabList.setAttribute('aria-selected', String(this.achievementsModalTab === 'list'));
+    this.elBtnAchTabTitles.classList.toggle('active', this.achievementsModalTab === 'titles');
+    this.elBtnAchTabTitles.setAttribute('aria-selected', String(this.achievementsModalTab === 'titles'));
+
+    this.elAchievementsSummary.innerHTML = `
+      <div class="ach-summary-title-row">
+        <span class="ach-equipped-label">現在の装備称号（ランキング送信時に使用）</span>
+        <span class="ach-equipped-pill">🏅 【${this.escapeHtml(this.achievements.selectedTitle)}】</span>
+      </div>
+      <div class="ach-summary-stats">
+        <span>実績解除：<strong>${unlockedCount} / ${totalCount}</strong></span>
+        <span>累計スコア：<strong>${this.achievements.cumulativeScore.toLocaleString()} pt</strong></span>
+        <span>累計撃破：<strong>${this.achievements.totalKills.toLocaleString()} 体</strong></span>
+        <span>累計クリア：<strong>${this.achievements.totalClears.toLocaleString()} 回</strong></span>
+      </div>
+    `;
+
+    if (this.achievementsModalTab === 'list') {
+      const cardsHtml = ACHIEVEMENT_DEFS.map((def) => {
+        const unlocked = Boolean(this.achievements.unlocked[def.id]);
+        const prog = def.getProgress(this.achievements);
+        const pct = Math.min(100, Math.round((prog.current / Math.max(1, prog.target)) * 100));
+        const unit = prog.unit ?? '';
+        const isEquipped = this.achievements.selectedTitle === def.title;
+        const equipBtnHtml = unlocked
+          ? `<button type="button" class="ach-equip-btn${isEquipped ? ' equipped' : ''}" data-select-title="${this.escapeHtml(def.title)}" ${isEquipped ? 'disabled' : ''}>${isEquipped ? '装備中 ✓' : 'この称号を装備'}</button>`
+          : '';
+        return `
+          <div class="ach-card${unlocked ? ' unlocked' : ''}">
+            <div class="ach-card-head">
+              <span class="ach-icon" aria-hidden="true">${def.icon}</span>
+              <div class="ach-head-meta">
+                <div class="ach-name">${this.escapeHtml(def.name)}</div>
+              </div>
+              <span class="ach-status-pill ${unlocked ? 'done' : 'locked'}">${unlocked ? '達成済み' : '未達成'}</span>
+            </div>
+            <div class="ach-desc">${this.escapeHtml(def.desc)}</div>
+            <div class="ach-progress-row">
+              <div class="ach-progress-track">
+                <div class="ach-progress-fill" style="width:${unlocked ? 100 : pct}%"></div>
+              </div>
+              <span class="ach-progress-text">${prog.current.toLocaleString()} / ${prog.target.toLocaleString()}${unit}</span>
+            </div>
+            <div class="ach-reward-row">
+              <span>獲得称号：<strong>【${this.escapeHtml(def.title)}】</strong></span>
+              ${equipBtnHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
+      this.elAchievementsBody.innerHTML = `<div class="ach-list">${cardsHtml}</div>`;
+    } else {
+      const titles = getAvailableTitles(this.achievements);
+      const cardsHtml = titles
+        .map((opt) => {
+          const isEquipped = this.achievements.selectedTitle === opt.title;
+          const badgeHtml = isEquipped
+            ? '<span class="title-opt-badge equipped">装備中</span>'
+            : opt.unlocked
+            ? '<span class="title-opt-badge">装備可</span>'
+            : '<span class="title-opt-badge locked">🔒 未解放</span>';
+          return `
+            <button
+              type="button"
+              class="title-option-card${isEquipped ? ' active' : ''}"
+              data-select-title="${this.escapeHtml(opt.title)}"
+              ${opt.unlocked ? '' : 'disabled'}
+            >
+              <div class="title-opt-top">
+                <span class="title-opt-name">${opt.icon} 【${this.escapeHtml(opt.title)}】</span>
+                ${badgeHtml}
+              </div>
+              <span class="title-opt-hint">${this.escapeHtml(opt.sourceName)}：${this.escapeHtml(opt.hint)}</span>
+            </button>
+          `;
+        })
+        .join('');
+      this.elAchievementsBody.innerHTML = `<div class="titles-grid">${cardsHtml}</div>`;
+    }
+
+    this.elAchievementsBody.querySelectorAll<HTMLElement>('[data-select-title]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const chosen = btn.dataset.selectTitle;
+        if (!chosen) return;
+        sound.unlock();
+        sound.playSelect();
+        this.selectTitle(chosen);
+      });
+    });
+  }
+
+  private enqueueAchievementToasts(newlyUnlocked: AchievementDef[]): void {
+    if (newlyUnlocked.length === 0) return;
+    this.achievementToastQueue.push(...newlyUnlocked);
+    if (!this.activeToastVisible) {
+      this.showNextAchievementToast();
+    }
+  }
+
+  private showNextAchievementToast(): void {
+    if (!this.elAchievementToastContainer) return;
+    const next = this.achievementToastQueue.shift();
+    if (!next) {
+      this.activeToastVisible = false;
+      return;
+    }
+    this.activeToastVisible = true;
+
+    const toastEl = document.createElement('div');
+    toastEl.className = 'achievement-toast';
+    toastEl.setAttribute('role', 'status');
+    toastEl.innerHTML = `
+      <span class="achievement-toast-icon" aria-hidden="true">${next.icon}</span>
+      <div class="achievement-toast-body">
+        <span class="achievement-toast-kicker">✦ 実績解除！</span>
+        <span class="achievement-toast-title">${this.escapeHtml(next.name)}</span>
+        <span class="achievement-toast-sub">称号【${this.escapeHtml(next.title)}】を獲得しました</span>
+      </div>
+    `;
+    this.elAchievementToastContainer.innerHTML = '';
+    this.elAchievementToastContainer.appendChild(toastEl);
+
+    requestAnimationFrame(() => {
+      toastEl.classList.add('visible');
+    });
+
+    if (this.activeToastTimer !== null) {
+      window.clearTimeout(this.activeToastTimer);
+    }
+    this.activeToastTimer = window.setTimeout(() => {
+      toastEl.classList.remove('visible');
+      this.activeToastTimer = window.setTimeout(() => {
+        toastEl.remove();
+        this.activeToastTimer = null;
+        this.showNextAchievementToast();
+      }, 300);
+    }, 3200);
+  }
+
+  private syncRunProgressToAchievements(persistNow = true): void {
+    const killDelta = Math.max(0, this.engine.enemiesDefeated - this.lastSyncedRunKills);
+    const scoreDelta = Math.max(0, this.engine.score - this.lastSyncedRunScore);
+    if (killDelta === 0 && scoreDelta === 0) return;
+
+    this.lastSyncedRunKills = this.engine.enemiesDefeated;
+    this.lastSyncedRunScore = this.engine.score;
+    this.achievements.totalKills += killDelta;
+    this.achievements.cumulativeScore += scoreDelta;
+
+    const newlyUnlocked = evaluateNewAchievements(this.achievements);
+    if (newlyUnlocked.length > 0) {
+      this.enqueueAchievementToasts(newlyUnlocked);
+      if (this.achievementsModalOpen) {
+        this.renderAchievementsModal();
+      }
+      this.syncWindowState();
+    }
+    if (persistNow || newlyUnlocked.length > 0) {
+      saveAchievements(this.achievements).catch(() => {});
+    }
+  }
+
+  private recordStageOutcomeForAchievements(outcome: 'victory' | 'defeat'): void {
+    this.syncRunProgressToAchievements(false);
+
+    if (outcome === 'victory') {
+      this.achievements.totalClears += 1;
+
+      const summary = this.engine.stageClearSummary;
+      const hpBeforeHeal = summary ? summary.hpBeforeHeal : this.engine.getPlayerVehicleHp();
+      const hpMax = summary ? summary.hpMax : this.engine.getPlayerVehicleMaxHp();
+      if (hpMax > 0 && hpBeforeHeal >= hpMax) {
+        this.achievements.flags.fullHpClear = true;
+      }
+
+      if (!this.engine.stageUsedHighCost) {
+        this.achievements.flags.lowCostClear = true;
+      }
+
+      const vid = this.engine.playerVehicleDef.id;
+      if (this.achievements.currentVehicleStreakId === vid) {
+        this.achievements.currentVehicleStreakCount += 1;
+      } else {
+        this.achievements.currentVehicleStreakId = vid;
+        this.achievements.currentVehicleStreakCount = 1;
+      }
+      const prevBest = this.achievements.bestVehicleStreaks[vid] ?? 0;
+      if (this.achievements.currentVehicleStreakCount > prevBest) {
+        this.achievements.bestVehicleStreaks[vid] = this.achievements.currentVehicleStreakCount;
+      }
+    } else {
+      this.achievements.currentVehicleStreakId = null;
+      this.achievements.currentVehicleStreakCount = 0;
+    }
+
+    const newlyUnlocked = evaluateNewAchievements(this.achievements);
+    if (newlyUnlocked.length > 0) {
+      this.enqueueAchievementToasts(newlyUnlocked);
+    }
+    saveAchievements(this.achievements).catch(() => {});
+    if (this.achievementsModalOpen) {
+      this.renderAchievementsModal();
     }
   }
 
@@ -1559,7 +1918,7 @@ class RuneCaravanApp {
   }
 
   private async hydrateStats(): Promise<void> {
-    const loaded = await loadStats();
+    const [loaded, loadedAch] = await Promise.all([loadStats(), loadAchievements()]);
     if (this.statsResetRequested) {
       return;
     }
@@ -1574,12 +1933,17 @@ class RuneCaravanApp {
       bestStage: Math.max(this.stats.bestStage, loaded.bestStage),
       tutorialCompleted: this.stats.tutorialCompleted || loaded.tutorialCompleted,
     };
+    this.achievements = mergeAchievementData(this.achievements, loadedAch);
     if (this.stats.tutorialCompleted && this.tutorialStep !== 'inactive') {
       this.tutorialSkipped = true;
       this.tutorialStep = 'inactive';
       this.updateTutorialUI();
     }
     this.renderTitleRecord();
+    this.renderResultRankingBox();
+    if (this.achievementsModalOpen) {
+      this.renderAchievementsModal();
+    }
     this.syncWindowState();
   }
 
@@ -1596,20 +1960,29 @@ class RuneCaravanApp {
   public async resetAllStats(): Promise<void> {
     this.statsResetRequested = true;
     this.stats = await resetStats();
+    this.achievements = await resetAchievements();
     this.runStartBestScore = 0;
+    this.lastSyncedRunKills = 0;
+    this.lastSyncedRunScore = 0;
     this.tutorialSkipped = false;
     this.tutorialStep = 'inactive';
     this.renderTitleRecord();
+    this.renderResultRankingBox();
+    if (this.achievementsModalOpen) {
+      this.renderAchievementsModal();
+    }
     this.syncWindowState();
   }
 
   private renderTitleRecord(): void {
+    const titlePrefix = `称号：【${this.achievements.selectedTitle}】`;
+    const unlockedCount = getUnlockedCount(this.achievements);
     if (this.stats.bestScore > 0 || this.stats.bestStage > 0 || this.stats.wins > 0 || this.stats.losses > 0) {
       const stageStr = this.stats.bestStage > 0 ? `最高到達 STAGE ${this.stats.bestStage}` : '最高到達 STAGE 1';
       const scoreStr = `自己ベスト ${this.stats.bestScore.toLocaleString()} pt`;
-      this.elTitleRecord.textContent = `✦ 冒険の記録：${scoreStr} ｜ ${stageStr}（通算クリア ${this.stats.wins}）`;
+      this.elTitleRecord.textContent = `✦ ${titlePrefix} ｜ ${scoreStr} ｜ ${stageStr}（通算クリア ${this.stats.wins}／実績 ${unlockedCount}/${ACHIEVEMENT_DEFS.length}）`;
     } else {
-      this.elTitleRecord.textContent = `✦ クイックスタート（${INITIAL_BASE_DECK_SIZE}枚・汎用ビークル）／ドラフトモード（${INITIAL_BASE_DECK_SIZE}枚＋ドラフト3枚・特殊ビークル5種）`;
+      this.elTitleRecord.textContent = `✦ ${titlePrefix} ｜ 実績 ${unlockedCount}/${ACHIEVEMENT_DEFS.length} ｜ クイック（${INITIAL_BASE_DECK_SIZE}枚）／ドラフト（${INITIAL_BASE_DECK_SIZE}枚＋3枚・特殊ビークル5種）`;
     }
   }
 
@@ -1684,6 +2057,7 @@ class RuneCaravanApp {
       !this.deckModalOpen &&
       !this.helpModalOpen &&
       !this.rankingModalOpen &&
+      !this.achievementsModalOpen &&
       this.unitDetailTarget === null &&
       this.pendingDismissCell === null;
 
@@ -1892,6 +2266,8 @@ class RuneCaravanApp {
     this.tutorialStep = 'inactive';
     this.flavorOverlayOpen = false;
     this.runStartBestScore = this.stats.bestScore;
+    this.lastSyncedRunKills = 0;
+    this.lastSyncedRunScore = 0;
     this.currentRunId = generateRunId();
     this.submittingRanking = false;
     this.rankingSubmitMessage = null;
@@ -1900,6 +2276,7 @@ class RuneCaravanApp {
     this.closeDeckModal();
     this.closeHelpModal();
     this.closeRankingModal();
+    this.closeAchievementsModal();
     this.hideTipPopover();
     this.setBoardRotation(0, 0, false);
     this.engine.startDraft();
@@ -1916,6 +2293,8 @@ class RuneCaravanApp {
     this.resultMinimized = false;
     this.resultTab = 'report';
     this.runStartBestScore = this.stats.bestScore;
+    this.lastSyncedRunKills = 0;
+    this.lastSyncedRunScore = 0;
     this.currentRunId = generateRunId();
     this.submittingRanking = false;
     this.rankingSubmitMessage = null;
@@ -1927,6 +2306,7 @@ class RuneCaravanApp {
     this.closeDeckModal();
     this.closeHelpModal();
     this.closeRankingModal();
+    this.closeAchievementsModal();
     this.hideTipPopover();
     this.setBoardRotation(0, 0, false);
     this.engine.startMatch([], {
@@ -2970,6 +3350,7 @@ class RuneCaravanApp {
       }
 
       const outcome = this.engine.checkOutcome();
+      this.syncRunProgressToAchievements(!outcome);
       this.renderAll();
 
       if (outcome) {
@@ -3068,6 +3449,7 @@ class RuneCaravanApp {
           this.engine.score > 0 && this.engine.score > this.runStartBestScore;
       }
     }
+    this.recordStageOutcomeForAchievements(outcome);
     saveStats(this.stats).catch(() => {});
     this.renderAll();
   }
@@ -3974,6 +4356,10 @@ class RuneCaravanApp {
     window.game.state.handCount = this.engine.hand.length;
     window.game.state.playerUnits = playerUnits;
     window.game.state.enemyUnits = enemyUnits;
+    window.game.state.selectedTitle = this.achievements.selectedTitle;
+    window.game.state.unlockedAchievementsCount = getUnlockedCount(this.achievements);
+    window.game.state.totalAchievementsCount = ACHIEVEMENT_DEFS.length;
+    window.game.state.achievementsModalOpen = this.achievementsModalOpen;
     window.game.state.player = { x: 0, y: 0, hp: pHp };
   }
 
@@ -4025,6 +4411,10 @@ class RuneCaravanApp {
         handCount: this.engine.hand.length,
         playerUnits: 0,
         enemyUnits: 0,
+        selectedTitle: this.achievements.selectedTitle,
+        unlockedAchievementsCount: getUnlockedCount(this.achievements),
+        totalAchievementsCount: ACHIEVEMENT_DEFS.length,
+        achievementsModalOpen: this.achievementsModalOpen,
         player: { x: 0, y: 0, hp: VEHICLE_MAX_HP },
       },
       sim: (seconds: number) => {
@@ -4058,6 +4448,8 @@ class RuneCaravanApp {
       openDeckModal: () => this.openDeckModal('pile'),
       openHelpModal: () => this.openHelpModal('keywords'),
       openRankingModal: () => this.openRankingModal(),
+      openAchievementsModal: () => this.openAchievementsModal('list'),
+      selectTitle: (title: string) => this.selectTitle(title),
     };
   }
 }
